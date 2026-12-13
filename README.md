@@ -27,7 +27,7 @@ The heater's own safety cut-offs (tilt, overheating, flame monitoring) stay acti
 | Entity | What it does |
 |---|---|
 | Climate | target temperature 0 to 40 °C, preset thermostat/manual, LO/HI |
-| Switch "Heizen" (heating) | pauses heating without turning the heater off: sets the target to a standby temperature (default 5 °C) and back to a comfort temperature (default 18 °C), both adjustable. The heater stays on, so it can be restarted remotely |
+| Switch "Heizen" (heating) | pauses heating without turning the heater off: sets the target to a standby temperature (default 0 °C, the lowest the heater accepts) and back to a comfort temperature (default 18 °C), both adjustable. The heater stays on, so it can be restarted remotely |
 | Fuel consumption | current l/h and total litres, estimated from the manufacturer figures while the flame is on (AH-500i 1.05 / 1.42 l/h, AH-900i 1.81 / 2.3 l/h, adjustable in the options). The total sensor works in the energy dashboard |
 | Binary sensor "Fernstart möglich" | on while the heater is switched on, i.e. it can be started remotely via the target temperature |
 | Sensors | room temperature, target temperature, fuel level (20 % steps), error (ER0 to ER9, OIL) |
@@ -91,7 +91,7 @@ Die App funktioniert parallel weiter.
 - **Fernstart geht nicht.** Die Gerätefirmware ignoriert "Ein" aus der Ferne. Deshalb ist auch
   das Ausschalten aus Home Assistant standardmäßig gesperrt (in den Optionen freischaltbar).
   Stattdessen gibt es den Schalter **Heizen**: Aus setzt die Solltemperatur auf die
-  Bereitschaftstemperatur (Standard 5 °C), An auf die Wohlfühltemperatur (Standard 18 °C).
+  Bereitschaftstemperatur (Standard 0 °C, weniger geht am Gerät nicht), An auf die Wohlfühltemperatur (Standard 18 °C).
   Die Heizung bleibt dabei eingeschaltet und lässt sich jederzeit aus der Ferne wieder starten.
 - **Dieselverbrauch:** geschätzt aus den Herstellerangaben (AH-500i 1,05 / 1,42 l/h), nur solange
   die Flamme brennt. Der Gesamtzähler in Litern lässt sich im Energie-Dashboard verwenden.

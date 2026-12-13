@@ -105,7 +105,7 @@ FUEL_RATES = {
     "AH-500i": (1.05, 1.42),
     "AH-900i": (1.81, 2.3),
 }
-DEFAULT_STANDBY_TEMP = 5
+DEFAULT_STANDBY_TEMP = 0
 DEFAULT_COMFORT_TEMP = 18
 
 # 1017: Leistungseinstellung

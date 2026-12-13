@@ -88,7 +88,7 @@ async def test_full_setup(hass, aioclient_mock):
         await hass.services.async_call("switch", "turn_off", {"entity_id": "switch.halle_heizen"}, blocking=True)
         await settle()
         s = hass.states.get("climate.halle")
-        assert s.attributes["temperature"] == 5
+        assert s.attributes["temperature"] == 0
         assert hass.states.get("switch.halle_heizen").state == "off"
         assert s.attributes["hvac_action"] == "idle"
         assert hass.states.get("sensor.halle_dieselverbrauch_aktuell").state == "0.0"
