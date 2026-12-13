@@ -11,7 +11,14 @@ st = {"0": "0", "1": "ESMLNOX", "2": "0", "3": "0", "4": "12", "5": "20", "6": "
 time_value = 3  # Wert, den hoch/runter im manuellen Modus verstellt
 
 
+def update_burn():
+    # Thermostat: brennt, wenn eingeschaltet und Raum unter Soll
+    on = st["2"] == "1" and (st["3"] == "1" or int(st["5"]) > int(st["4"]))
+    st["10"] = "1" if on else "0"
+
+
 def pub_state(c):
+    update_burn()
     c.publish(f"hebsiba/device/state/{MID}", json.dumps(st), qos=1)
 
 
@@ -22,6 +29,10 @@ def respond(c, cmd, value):
 
 def on_msg(c, u, m):
     global time_value
+    if m.topic.endswith("/button"):  # simuliert den Einschalttaster am Gerät
+        st["2"] = "1" if st["2"] == "0" else "0"
+        pub_state(c)
+        return
     p = json.loads(m.payload)
     if p["app_req_type"] == 9:
         pub_state(c)
@@ -57,6 +68,11 @@ def on_msg(c, u, m):
 
 c = mqtt.Client(callback_api_version=mqtt.CallbackAPIVersion.VERSION2, client_id="heater")
 c.on_message = on_msg
-c.on_connect = lambda c, u, f, rc, p: c.subscribe(f"hebsiba/app/{MID}", qos=1)
+def on_connect(c, u, f, rc, p):
+    c.subscribe(f"hebsiba/app/{MID}", qos=1)
+    c.subscribe(f"test/{MID}/button", qos=1)
+
+
+c.on_connect = on_connect
 c.connect("127.0.0.1", PORT)
 c.loop_forever()

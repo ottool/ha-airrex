@@ -152,6 +152,18 @@ class AirrexDevice:
             server_id=data.get("_id"),
         )
 
+    @property
+    def model(self) -> str | None:
+        """AH-500i oder AH-900i aus der Seriennummer ableiten (wie in der App)."""
+        from .const import AH500I_SERIAL_PREFIXES  # noqa: PLC0415
+
+        serial = (self.serial or "").strip()
+        if serial[:4] in AH500I_SERIAL_PREFIXES:
+            return "AH-500i"
+        if self.model_name.startswith("AH-"):
+            return self.model_name
+        return None
+
     def as_dict(self) -> dict[str, Any]:
         return {
             "mid": self.mcu_id,
@@ -559,12 +571,12 @@ class AirrexMqtt:
 
     def disconnect(self) -> None:
         self._stopping = True
-        if self._client is not None:
+        client, self._client = self._client, None
+        if client is not None:
             try:
-                self._client.disconnect()
+                client.disconnect()
             finally:
-                self._client.loop_stop()
-            self._client = None
+                client.loop_stop()
         self.connected = False
 
     def set_password(self, password: str) -> None:

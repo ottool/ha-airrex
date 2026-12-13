@@ -8,6 +8,7 @@ import time
 from datetime import timedelta
 from typing import Any
 
+from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.core import HomeAssistant, callback
@@ -38,7 +39,15 @@ from .const import (
     CMD_TEMP_DOWN,
     CMD_TEMP_UP,
     CONF_VERIFY_SSL_MODE,
+    DEFAULT_COMFORT_TEMP,
+    DEFAULT_STANDBY_TEMP,
     DOMAIN,
+    FUEL_RATES,
+    OPT_ALLOW_REMOTE_OFF,
+    OPT_RATE_HI,
+    OPT_RATE_LO,
+    POWER_HI,
+    POWER_LO,
     K_CONFIG_TEMP,
     MAX_TEMP,
     MIN_TEMP,
@@ -81,6 +90,9 @@ class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
         self._refresh_handles: dict[str, asyncio.TimerHandle] = {}
         self._temp_locks: dict[str, asyncio.Lock] = {}
         self._msg_events: dict[str, asyncio.Event] = {}
+        # Wohlfühl- und Bereitschaftstemperatur je Gerät (von Number-Entitäten gesetzt)
+        self.comfort_temp: dict[str, float] = {}
+        self.standby_temp: dict[str, float] = {}
 
     # ------------------------------------------------------------------
     # Start / Stopp
@@ -205,7 +217,12 @@ class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
             current = self.states.get(mcu_id)
             raw = dict(current.raw) if current else {}
             raw.update(normalized)
-            self.states[mcu_id] = HeaterState(raw=raw, timestamp=time.time())
+            new_state = HeaterState(raw=raw, timestamp=time.time())
+            if current is not None and current.power and new_state.power is False:
+                self._notify_powered_off(mcu_id)
+            if new_state.power:
+                persistent_notification.async_dismiss(self.hass, self._notification_id(mcu_id))
+            self.states[mcu_id] = new_state
             self.async_set_updated_data(dict(self.states))
         else:
             response = payload.get("response") or {}
@@ -230,6 +247,80 @@ class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
         event = self._msg_events.get(mcu_id)
         if event is not None:
             event.set()
+
+    @staticmethod
+    def _notification_id(mcu_id: str) -> str:
+        return f"{DOMAIN}_{mcu_id}_off"
+
+    @callback
+    def _notify_powered_off(self, mcu_id: str) -> None:
+        name = self.devices[mcu_id].name
+        persistent_notification.async_create(
+            self.hass,
+            f"**{name}** ist ausgeschaltet. Die Heizung lässt sich aus der Ferne nicht wieder "
+            "einschalten, nur am Gerät selbst.\n\n"
+            "Tipp: Statt auszuschalten den Schalter *Heizen* auf Aus stellen. Dann bleibt die "
+            "Heizung in Bereitschaft und lässt sich aus der Ferne wieder starten.",
+            title="Airrex ausgeschaltet",
+            notification_id=self._notification_id(mcu_id),
+        )
+
+    # ------------------------------------------------------------------
+    # Optionen
+    # ------------------------------------------------------------------
+
+    @property
+    def allow_remote_off(self) -> bool:
+        return bool(self.entry.options.get(OPT_ALLOW_REMOTE_OFF, False))
+
+    def fuel_rates(self, mcu_id: str) -> tuple[float, float]:
+        dev = self.devices.get(mcu_id)
+        default = FUEL_RATES.get(dev.model if dev else "", FUEL_RATES["AH-500i"])
+        return (
+            float(self.entry.options.get(OPT_RATE_LO, default[0])),
+            float(self.entry.options.get(OPT_RATE_HI, default[1])),
+        )
+
+    def fuel_rate_now(self, mcu_id: str) -> float | None:
+        """Aktueller Verbrauch in l/h, 0 ohne Flamme, None wenn unbekannt."""
+        st = self.states.get(mcu_id)
+        if st is None or st.power is None:
+            return None
+        if not st.power or not st.burning:
+            return 0.0
+        lo, hi = self.fuel_rates(mcu_id)
+        if st.oil_pump == POWER_HI:
+            return hi
+        if st.oil_pump == POWER_LO:
+            return lo
+        return hi
+
+    def get_comfort_temp(self, mcu_id: str) -> float:
+        return self.comfort_temp.get(mcu_id, DEFAULT_COMFORT_TEMP)
+
+    def get_standby_temp(self, mcu_id: str) -> float:
+        return self.standby_temp.get(mcu_id, DEFAULT_STANDBY_TEMP)
+
+    def is_heating_enabled(self, mcu_id: str) -> bool | None:
+        """Heizen an = eingeschaltet und Solltemperatur über der Bereitschaftstemperatur."""
+        st = self.states.get(mcu_id)
+        if st is None or st.power is None:
+            return None
+        if not st.power or st.config_temp is None:
+            return False
+        if st.mode != MODE_THERMOSTAT:
+            return True
+        return st.config_temp > self.get_standby_temp(mcu_id)
+
+    async def async_set_heating(self, mcu_id: str, enabled: bool) -> None:
+        st = self.states.get(mcu_id)
+        if st is None or not st.power:
+            raise HomeAssistantError(
+                "Die Heizung ist ausgeschaltet und lässt sich aus der Ferne nicht einschalten. "
+                "Bitte am Gerät einschalten."
+            )
+        target = self.get_comfort_temp(mcu_id) if enabled else self.get_standby_temp(mcu_id)
+        await self.async_set_temperature(mcu_id, target)
 
     async def _async_wait_for(
         self, mcu_id: str, predicate, timeout: float
@@ -295,8 +386,25 @@ class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
             raise HomeAssistantError(str(err)) from err
         self._schedule_state_request(mcu_id, 1.5)
 
+    def _check_remote_off(self) -> None:
+        if not self.allow_remote_off:
+            raise HomeAssistantError(
+                "Ausschalten aus der Ferne ist gesperrt: Die Heizung lässt sich danach nur am "
+                "Gerät wieder einschalten. Nimm stattdessen den Schalter \"Heizen\" "
+                "(Bereitschaft) oder erlaube das Ausschalten in den Optionen der Integration."
+            )
+
     async def async_set_power(self, mcu_id: str, on: bool) -> None:
-        await self.async_send(mcu_id, CMD_POWER, 1 if on else 0)
+        st = self.states.get(mcu_id)
+        if on:
+            if st is not None and st.power:
+                return
+            raise HomeAssistantError(
+                "Die Heizung lässt sich aus der Ferne nicht einschalten (Sperre in der "
+                "Gerätefirmware). Bitte am Gerät einschalten."
+            )
+        self._check_remote_off()
+        await self.async_send(mcu_id, CMD_POWER, 0)
 
     async def async_set_mode(self, mcu_id: str, mode: int) -> None:
         await self.async_send(mcu_id, CMD_MODE, mode)
@@ -308,6 +416,9 @@ class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
         await self.async_send(mcu_id, CMD_LOCK, 1 if locked else 0)
 
     async def async_set_off_timer(self, mcu_id: str, minutes: int) -> None:
+        if minutes > 0:
+            # Der Timer schaltet die Heizung ganz aus, also gilt die gleiche Sperre
+            self._check_remote_off()
         await self.async_send(mcu_id, CMD_OFF_TIMER, int(minutes))
 
     async def async_set_temperature(self, mcu_id: str, target: float) -> None:

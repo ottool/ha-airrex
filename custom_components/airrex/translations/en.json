@@ -47,5 +47,21 @@
         }
       }
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Airrex options",
+        "description": "Manufacturer figures: AH-500i 1.05 / 1.42 l/h, AH-900i 1.81 / 2.3 l/h.",
+        "data": {
+          "allow_remote_off": "Allow turning off remotely",
+          "fuel_rate_lo": "Diesel consumption LO (l/h)",
+          "fuel_rate_hi": "Diesel consumption HI (l/h)"
+        },
+        "data_description": {
+          "allow_remote_off": "The heater cannot be turned on again remotely. Without this option, turning off and the off timer are blocked in Home Assistant. Use the “Heating” switch to pause instead."
+        }
+      }
+    }
   }
 }

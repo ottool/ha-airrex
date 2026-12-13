@@ -26,7 +26,10 @@ The heater's own safety cut-offs (tilt, overheating, flame monitoring) stay acti
 
 | Entity | What it does |
 |---|---|
-| Climate | off, target temperature 0 to 40 °C, preset thermostat/manual, LO/HI |
+| Climate | target temperature 0 to 40 °C, preset thermostat/manual, LO/HI |
+| Switch "Heizen" (heating) | pauses heating without turning the heater off: sets the target to a standby temperature (default 5 °C) and back to a comfort temperature (default 18 °C), both adjustable. The heater stays on, so it can be restarted remotely |
+| Fuel consumption | current l/h and total litres, estimated from the manufacturer figures while the flame is on (AH-500i 1.05 / 1.42 l/h, AH-900i 1.81 / 2.3 l/h, adjustable in the options). The total sensor works in the energy dashboard |
+| Binary sensor "Fernstart möglich" | on while the heater is switched on, i.e. it can be started remotely via the target temperature |
 | Sensors | room temperature, target temperature, fuel level (20 % steps), error (ER0 to ER9, OIL) |
 | Binary sensors | flame, problem, fuel low, online |
 | Switch | key lock |
@@ -35,6 +38,9 @@ The heater's own safety cut-offs (tilt, overheating, flame monitoring) stay acti
 
 ## Known limitations
 
+- **Turning off remotely is blocked by default** (also the off timer), because the heater cannot
+  be turned on again remotely. Use the "Heizen" switch instead, or allow it in the integration
+  options. If the heater gets switched off anyway, Home Assistant shows a notification.
 - **Remote start is blocked by the heater firmware.** The heater acknowledges the "on" command
   but stays off (the official app does not allow it either). Turning it **off** remotely works.
   Workaround being tested: switch the heater on at the device in thermostat mode with a low
@@ -82,9 +88,13 @@ Inoffizielle Integration für Airrex AH-500i/AH-900i mit WLAN über die REXNORDI
 Die App funktioniert parallel weiter.
 
 - **Sicherheit:** Offene Flamme. Ein CO-Melder im Raum ist Pflicht, für ausreichend Lüftung sorgen.
-- **Fernstart geht nicht.** Die Gerätefirmware ignoriert "Ein" aus der Ferne, Ausschalten geht.
-  Umweg: am Gerät im Thermostat-Modus mit niedriger Solltemperatur einschalten (Bereitschaft)
-  und die Solltemperatur aus der Ferne hochsetzen.
+- **Fernstart geht nicht.** Die Gerätefirmware ignoriert "Ein" aus der Ferne. Deshalb ist auch
+  das Ausschalten aus Home Assistant standardmäßig gesperrt (in den Optionen freischaltbar).
+  Stattdessen gibt es den Schalter **Heizen**: Aus setzt die Solltemperatur auf die
+  Bereitschaftstemperatur (Standard 5 °C), An auf die Wohlfühltemperatur (Standard 18 °C).
+  Die Heizung bleibt dabei eingeschaltet und lässt sich jederzeit aus der Ferne wieder starten.
+- **Dieselverbrauch:** geschätzt aus den Herstellerangaben (AH-500i 1,05 / 1,42 l/h), nur solange
+  die Flamme brennt. Der Gesamtzähler in Litern lässt sich im Energie-Dashboard verwenden.
 - **Installation:** HACS > Benutzerdefinierte Repositories > `https://github.com/ottool/ha-airrex`,
   Typ Integration. Danach unter Geräte & Dienste "Airrex (REXNORDIC)" hinzufügen und mit dem
   Konto aus der App anmelden.

@@ -94,3 +94,23 @@ POLL_INTERVAL_S = 60
 STALE_AFTER_S = 330
 MIN_TEMP = 0
 MAX_TEMP = 40
+
+# Optionen
+OPT_ALLOW_REMOTE_OFF = "allow_remote_off"
+OPT_RATE_LO = "fuel_rate_lo"
+OPT_RATE_HI = "fuel_rate_hi"
+
+# Herstellerangaben Kraftstoffverbrauch in l/h (LO, HI)
+FUEL_RATES = {
+    "AH-500i": (1.05, 1.42),
+    "AH-900i": (1.81, 2.3),
+}
+DEFAULT_STANDBY_TEMP = 5
+DEFAULT_COMFORT_TEMP = 18
+
+# 1017: Leistungseinstellung
+POWER_LO = 1
+POWER_HI = 2
+
+# Seriennummer-Präfixe aus der App (element/v.java)
+AH500I_SERIAL_PREFIXES = ("1111", "19TN")

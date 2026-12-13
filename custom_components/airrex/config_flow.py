@@ -8,12 +8,26 @@ from typing import Any
 
 import voluptuous as vol
 
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlow,
+)
+from homeassistant.core import callback
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api import AirrexAuthError, AirrexCloud, AirrexConnectionError, AirrexError
-from .const import CONF_VERIFY_SSL_MODE, DOMAIN, SUPPORTED_MODEL_TYPES
+from .const import (
+    CONF_VERIFY_SSL_MODE,
+    DOMAIN,
+    FUEL_RATES,
+    OPT_ALLOW_REMOTE_OFF,
+    OPT_RATE_HI,
+    OPT_RATE_LO,
+    SUPPORTED_MODEL_TYPES,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -29,6 +43,11 @@ class AirrexConfigFlow(ConfigFlow, domain=DOMAIN):
     """Config Flow für Airrex."""
 
     VERSION = 1
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
+        return AirrexOptionsFlow()
 
     async def _validate(self, email: str, password: str) -> tuple[dict[str, str], dict[str, Any]]:
         errors: dict[str, str] = {}
@@ -100,3 +119,32 @@ class AirrexConfigFlow(ConfigFlow, domain=DOMAIN):
             description_placeholders={"email": entry.data[CONF_EMAIL]},
             errors=errors,
         )
+
+
+class AirrexOptionsFlow(OptionsFlow):
+    """Optionen: Ausschalten aus der Ferne, Verbrauchswerte."""
+
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if user_input is not None:
+            return self.async_create_entry(data=user_input)
+
+        default_lo, default_hi = FUEL_RATES["AH-500i"]
+        coordinator = getattr(self.config_entry, "runtime_data", None)
+        if coordinator is not None and coordinator.devices:
+            model = next(iter(coordinator.devices.values())).model
+            default_lo, default_hi = FUEL_RATES.get(model or "", (default_lo, default_hi))
+        opts = self.config_entry.options
+        schema = vol.Schema(
+            {
+                vol.Required(
+                    OPT_ALLOW_REMOTE_OFF, default=opts.get(OPT_ALLOW_REMOTE_OFF, False)
+                ): bool,
+                vol.Required(
+                    OPT_RATE_LO, default=opts.get(OPT_RATE_LO, default_lo)
+                ): vol.All(vol.Coerce(float), vol.Range(min=0, max=10)),
+                vol.Required(
+                    OPT_RATE_HI, default=opts.get(OPT_RATE_HI, default_hi)
+                ): vol.All(vol.Coerce(float), vol.Range(min=0, max=10)),
+            }
+        )
+        return self.async_show_form(step_id="init", data_schema=schema)

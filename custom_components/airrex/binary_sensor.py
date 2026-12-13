@@ -60,6 +60,7 @@ async def async_setup_entry(
         for desc in BINARY_SENSORS
     ]
     entities += [AirrexCloudConnected(coordinator, dev) for dev in coordinator.devices.values()]
+    entities += [AirrexRemoteStartPossible(coordinator, dev) for dev in coordinator.devices.values()]
     async_add_entities(entities)
 
 
@@ -93,3 +94,18 @@ class AirrexCloudConnected(AirrexEntity, BinarySensorEntity):
     @property
     def is_on(self) -> bool:
         return self.coordinator.is_available(self.mcu_id)
+
+
+class AirrexRemoteStartPossible(AirrexEntity, BinarySensorEntity):
+    """An, solange die Heizung eingeschaltet ist und sich per Solltemperatur starten lässt."""
+
+    _attr_name = "Fernstart möglich"
+    _attr_icon = "mdi:remote"
+
+    def __init__(self, coordinator, device) -> None:
+        super().__init__(coordinator, device, "remote_start")
+
+    @property
+    def is_on(self) -> bool | None:
+        st = self.state_obj
+        return None if st is None or st.power is None else st.power

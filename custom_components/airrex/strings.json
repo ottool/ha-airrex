@@ -47,5 +47,21 @@
         }
       }
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Airrex Optionen",
+        "description": "Verbrauchswerte laut Hersteller: AH-500i 1,05 / 1,42 l/h, AH-900i 1,81 / 2,3 l/h.",
+        "data": {
+          "allow_remote_off": "Ausschalten aus der Ferne erlauben",
+          "fuel_rate_lo": "Dieselverbrauch LO (l/h)",
+          "fuel_rate_hi": "Dieselverbrauch HI (l/h)"
+        },
+        "data_description": {
+          "allow_remote_off": "Aus Sicherheitsgründen lässt sich die Heizung aus der Ferne nicht wieder einschalten. Ohne diese Option sind Ausschalten und Abschalttimer in Home Assistant gesperrt. Zum Pausieren den Schalter „Heizen“ verwenden."
+        }
+      }
+    }
   }
 }

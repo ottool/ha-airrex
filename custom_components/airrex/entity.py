@@ -27,7 +27,8 @@ class AirrexEntity(CoordinatorEntity[AirrexCoordinator]):
             identifiers={(DOMAIN, device.mcu_id)},
             connections=connections,
             manufacturer=MANUFACTURER,
-            model=device.model_name or "AH-500i",
+            model=device.model or "AH-500i/AH-900i",
+            model_id=device.model_name or None,
             name=device.name,
             serial_number=device.serial or None,
         )

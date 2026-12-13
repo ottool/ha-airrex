@@ -62,28 +62,67 @@ async def test_full_setup(hass, aioclient_mock):
         assert hass.states.get("sensor.halle_fehler").state == "Normal"
         assert hass.states.get("binary_sensor.halle_online").state == "on"
 
-        # Einschalten aus der Ferne wird vom Gerät ignoriert
-        await hass.services.async_call("climate", "set_hvac_mode", {"entity_id": "climate.halle", "hvac_mode": "heat"}, blocking=True)
-        # Manueller Modus, dann Temperatur: Integration muss erst zurück in den Thermostat-Modus
-        await hass.services.async_call("climate", "set_preset_mode", {"entity_id": "climate.halle", "preset_mode": "manuell"}, blocking=True)
-        for _ in range(10):
-            await asyncio.sleep(0.1); await hass.async_block_till_done()
-        assert hass.states.get("climate.halle").attributes["preset_mode"] == "manuell"
-        await hass.services.async_call("climate", "set_temperature", {"entity_id": "climate.halle", "temperature": 23}, blocking=True)
-        # Mehrere schnelle Änderungen hintereinander
-        await asyncio.gather(
-            hass.services.async_call("climate", "set_temperature", {"entity_id": "climate.halle", "temperature": 25}, blocking=True),
-            hass.services.async_call("climate", "set_temperature", {"entity_id": "climate.halle", "temperature": 18}, blocking=True),
-        )
-        await hass.services.async_call("number", "set_value", {"entity_id": "number.halle_abschalttimer_setzen", "value": 60}, blocking=True)
-        for _ in range(30):
-            await asyncio.sleep(0.1); await hass.async_block_till_done()
+        from homeassistant.exceptions import HomeAssistantError
+        import paho.mqtt.publish as publish
+
+        async def settle(n=15):
+            for _ in range(n):
+                await asyncio.sleep(0.1); await hass.async_block_till_done()
+
+        # Einschalten aus der Ferne: klare Fehlermeldung
+        with pytest.raises(HomeAssistantError, match="nicht einschalten"):
+            await hass.services.async_call("climate", "set_hvac_mode", {"entity_id": "climate.halle", "hvac_mode": "heat"}, blocking=True)
+        assert hass.states.get("binary_sensor.halle_fernstart_moglich").state == "off"
+        assert hass.states.get("switch.halle_heizen").state == "unavailable"
+
+        # Taster am Gerät drücken
+        await hass.async_add_executor_job(lambda: publish.single("test/MCU123/button", "1", hostname="127.0.0.1", port=11883))
+        await settle()
+        await entry.runtime_data.async_refresh()
+        await settle()
+        assert hass.states.get("climate.halle").state == "heat"
+        assert hass.states.get("binary_sensor.halle_fernstart_moglich").state == "on"
+
+        # Heizen aus = Bereitschaft (5 °C), Heizen an = Wohlfühltemperatur (19 °C)
+        await hass.services.async_call("number", "set_value", {"entity_id": "number.halle_wohlfuhltemperatur", "value": 19}, blocking=True)
+        await hass.services.async_call("switch", "turn_off", {"entity_id": "switch.halle_heizen"}, blocking=True)
+        await settle()
         s = hass.states.get("climate.halle")
-        print(s)
-        assert s.state == "off"
-        assert s.attributes["preset_mode"] == "thermostat"
-        assert s.attributes["temperature"] == 18
-        assert hass.states.get("number.halle_abschalttimer_setzen").state == "60.0"
+        assert s.attributes["temperature"] == 5
+        assert hass.states.get("switch.halle_heizen").state == "off"
+        assert s.attributes["hvac_action"] == "idle"
+        assert hass.states.get("sensor.halle_dieselverbrauch_aktuell").state == "0.0"
+
+        await hass.services.async_call("switch", "turn_on", {"entity_id": "switch.halle_heizen"}, blocking=True)
+        await entry.runtime_data.async_refresh()
+        await settle(25)
+        s = hass.states.get("climate.halle")
+        assert s.attributes["temperature"] == 19
+        assert s.attributes["hvac_action"] == "heating"
+        assert hass.states.get("switch.halle_heizen").state == "on"
+        assert hass.states.get("sensor.halle_dieselverbrauch_aktuell").state == "1.05"
+
+        # Verbrauch läuft hoch
+        await asyncio.sleep(2)
+        await entry.runtime_data.async_refresh()
+        await settle()
+        assert float(hass.states.get("sensor.halle_dieselverbrauch_gesamt").state) > 0
+
+        # Ausschalten und Timer sind standardmäßig gesperrt
+        with pytest.raises(HomeAssistantError, match="gesperrt"):
+            await hass.services.async_call("climate", "turn_off", {"entity_id": "climate.halle"}, blocking=True)
+        with pytest.raises(HomeAssistantError, match="gesperrt"):
+            await hass.services.async_call("number", "set_value", {"entity_id": "number.halle_abschalttimer_setzen", "value": 60}, blocking=True)
+
+        # Mit Option erlaubt: Ausschalten geht, Hinweis erscheint
+        hass.config_entries.async_update_entry(entry, options={"allow_remote_off": True, "fuel_rate_lo": 1.05, "fuel_rate_hi": 1.42})
+        await settle(5)
+        await hass.services.async_call("climate", "turn_off", {"entity_id": "climate.halle"}, blocking=True)
+        await settle()
+        assert hass.states.get("climate.halle").state == "off"
+        from homeassistant.components import persistent_notification
+        notes = persistent_notification._async_get_or_create_notifications(hass)
+        assert any("airrex" in k for k in notes), notes
         print(sorted(x.entity_id for x in hass.states.async_all() if "halle" in x.entity_id))
         assert await hass.config_entries.async_unload(entry.entry_id)
         await hass.async_block_till_done()
