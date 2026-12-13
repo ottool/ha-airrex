@@ -62,20 +62,28 @@ async def test_full_setup(hass, aioclient_mock):
         assert hass.states.get("sensor.halle_fehler").state == "Normal"
         assert hass.states.get("binary_sensor.halle_online").state == "on"
 
+        # Einschalten aus der Ferne wird vom Gerät ignoriert
         await hass.services.async_call("climate", "set_hvac_mode", {"entity_id": "climate.halle", "hvac_mode": "heat"}, blocking=True)
+        # Manueller Modus, dann Temperatur: Integration muss erst zurück in den Thermostat-Modus
+        await hass.services.async_call("climate", "set_preset_mode", {"entity_id": "climate.halle", "preset_mode": "manuell"}, blocking=True)
+        for _ in range(10):
+            await asyncio.sleep(0.1); await hass.async_block_till_done()
+        assert hass.states.get("climate.halle").attributes["preset_mode"] == "manuell"
         await hass.services.async_call("climate", "set_temperature", {"entity_id": "climate.halle", "temperature": 23}, blocking=True)
-        await hass.services.async_call("climate", "set_fan_mode", {"entity_id": "climate.halle", "fan_mode": "high"}, blocking=True)
+        # Mehrere schnelle Änderungen hintereinander
+        await asyncio.gather(
+            hass.services.async_call("climate", "set_temperature", {"entity_id": "climate.halle", "temperature": 25}, blocking=True),
+            hass.services.async_call("climate", "set_temperature", {"entity_id": "climate.halle", "temperature": 18}, blocking=True),
+        )
         await hass.services.async_call("number", "set_value", {"entity_id": "number.halle_abschalttimer_setzen", "value": 60}, blocking=True)
-        for _ in range(40):
+        for _ in range(30):
             await asyncio.sleep(0.1); await hass.async_block_till_done()
         s = hass.states.get("climate.halle")
         print(s)
-        assert s.state == "heat"
-        assert s.attributes["temperature"] == 23
-        assert s.attributes["fan_mode"] == "high"
-        assert s.attributes["hvac_action"] == "heating"
+        assert s.state == "off"
+        assert s.attributes["preset_mode"] == "thermostat"
+        assert s.attributes["temperature"] == 18
         assert hass.states.get("number.halle_abschalttimer_setzen").state == "60.0"
-        assert hass.states.get("binary_sensor.halle_flamme").state == "on"
         print(sorted(x.entity_id for x in hass.states.async_all() if "halle" in x.entity_id))
         assert await hass.config_entries.async_unload(entry.entry_id)
         await hass.async_block_till_done()

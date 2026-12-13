@@ -50,7 +50,7 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
-STEP_DELAY_S = 0.6
+STEP_DELAY_S = 0.2
 
 
 class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
@@ -80,6 +80,7 @@ class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
         self._relogin_lock = asyncio.Lock()
         self._refresh_handles: dict[str, asyncio.TimerHandle] = {}
         self._temp_locks: dict[str, asyncio.Lock] = {}
+        self._msg_events: dict[str, asyncio.Event] = {}
 
     # ------------------------------------------------------------------
     # Start / Stopp
@@ -207,8 +208,48 @@ class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
             self.states[mcu_id] = HeaterState(raw=raw, timestamp=time.time())
             self.async_set_updated_data(dict(self.states))
         else:
+            response = payload.get("response") or {}
+            command = str(response.get("command", ""))
+            value = response.get("value")
+            current = self.states.get(mcu_id)
+            # Bei Temperatur hoch/runter meldet das Gerät die neue Solltemperatur
+            if (
+                command in (CMD_TEMP_UP, CMD_TEMP_DOWN)
+                and str(response.get("result")) == "1"
+                and current is not None
+                and current.mode == MODE_THERMOSTAT
+                and value is not None
+                and str(value).strip().isdigit()
+            ):
+                raw = dict(current.raw)
+                raw[K_CONFIG_TEMP] = str(int(str(value).strip()))
+                self.states[mcu_id] = HeaterState(raw=raw, timestamp=current.timestamp)
+                self.async_set_updated_data(dict(self.states))
             # Antwort auf einen Befehl: frischen Status holen
             self._schedule_state_request(mcu_id, 0.5)
+        event = self._msg_events.get(mcu_id)
+        if event is not None:
+            event.set()
+
+    async def _async_wait_for(
+        self, mcu_id: str, predicate, timeout: float
+    ) -> bool:
+        """Warten, bis der Zustand eine Bedingung erfüllt."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        while True:
+            state = self.states.get(mcu_id)
+            if state is not None and predicate(state):
+                return True
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                return False
+            event = self._msg_events.setdefault(mcu_id, asyncio.Event())
+            event.clear()
+            try:
+                await asyncio.wait_for(event.wait(), remaining)
+            except TimeoutError:
+                return False
 
     @callback
     def _schedule_state_request(self, mcu_id: str, delay: float) -> None:
@@ -270,7 +311,11 @@ class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
         await self.async_send(mcu_id, CMD_OFF_TIMER, int(minutes))
 
     async def async_set_temperature(self, mcu_id: str, target: float) -> None:
-        """Solltemperatur setzen. Das Gerät kennt nur hoch/runter, also in Schritten."""
+        """Solltemperatur setzen. Das Gerät kennt nur hoch/runter, also in Schritten.
+
+        Gezählt wird mit den Antworten des Geräts, nicht vorab berechnet. So stimmt
+        das Ergebnis auch, wenn mehrere Änderungen schnell hintereinander kommen.
+        """
         target_i = int(round(max(MIN_TEMP, min(MAX_TEMP, target))))
         lock = self._temp_locks.setdefault(mcu_id, asyncio.Lock())
         async with lock:
@@ -280,16 +325,25 @@ class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
             if state.mode != MODE_THERMOSTAT:
                 _LOGGER.info("Schalte in den Thermostat-Modus, um die Temperatur zu setzen")
                 await self.async_set_mode(mcu_id, MODE_THERMOSTAT)
-                await asyncio.sleep(1.5)
-            diff = target_i - state.config_temp
-            if diff == 0:
-                return
-            command = CMD_TEMP_UP if diff > 0 else CMD_TEMP_DOWN
-            for _ in range(min(abs(diff), MAX_TEMP - MIN_TEMP)):
+                if not await self._async_wait_for(
+                    mcu_id, lambda st: st.mode == MODE_THERMOSTAT, 8
+                ):
+                    raise HomeAssistantError("Gerät hat den Thermostat-Modus nicht bestätigt")
+            for _ in range(MAX_TEMP - MIN_TEMP + 5):
+                state = self.states[mcu_id]
+                current = state.config_temp
+                if current is None:
+                    raise HomeAssistantError("Aktuelle Solltemperatur unbekannt")
+                if current == target_i:
+                    return
+                command = CMD_TEMP_UP if target_i > current else CMD_TEMP_DOWN
+                expected = current + (1 if command == CMD_TEMP_UP else -1)
                 await self.async_send(mcu_id, command, 1)
+                if not await self._async_wait_for(
+                    mcu_id, lambda st, e=expected: st.config_temp == e, 4
+                ):
+                    raise HomeAssistantError(
+                        "Gerät hat die Temperaturänderung nicht bestätigt"
+                    )
                 await asyncio.sleep(STEP_DELAY_S)
-            # Ziel schon mal vormerken, bis der echte Status kommt
-            raw = dict(state.raw)
-            raw[K_CONFIG_TEMP] = str(target_i)
-            self.states[mcu_id] = HeaterState(raw=raw, timestamp=state.timestamp)
-            self.async_set_updated_data(dict(self.states))
+            _LOGGER.warning("Solltemperatur %s nicht erreicht", target_i)

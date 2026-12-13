@@ -1,23 +1,62 @@
 # Simulated AH-500i for tests: python tests/fake_heater.py <port> <mcu_id>
-import json, sys, time, paho.mqtt.client as mqtt
-MID=sys.argv[2]; port=int(sys.argv[1])
-st={"0":"","104":"ESMLNOX","100":"01","102":"aa:bb:cc:dd:ee:ff","103":"1.2.3","105":MID,"106":"-61",
- "2":"0","3":"0","4":"12","5":"20","6":"0","7":"4","8":"0","9":"1","10":"0","11":"1234","12":"230.1","13":"0.4","14":"C","15":"12.0","16":"0","17":"1","18":"0","19":"0"}
-del st["0"]; st["0"]="x"
-def pub(c): c.publish(f"hebsiba/device/state/{MID}", json.dumps(st), qos=1)
-def on_msg(c,u,m):
-    p=json.loads(m.payload); print("heater got",p,flush=True)
-    if p["app_req_type"]==9: pub(c); return
-    r=p["request"]; cmd=r["command"]; v=r["value"]
-    if cmd=="1": st["2"]=v; st["10"]="1" if v=="1" else "0"
-    elif cmd=="2": st["3"]=v
-    elif cmd=="3": st["5"]=str(int(st["5"])+1)
-    elif cmd=="4": st["5"]=str(int(st["5"])-1)
-    elif cmd=="5": st["19"]=v
-    elif cmd=="6": st["6"]=v
-    elif cmd=="a": st["17"]="2" if v=="1" else "1"
-    c.publish(f"hebsiba/device/{MID}", json.dumps({"device_response_type":1,"response":{"result":"1"}}), qos=1)
-c=mqtt.Client(callback_api_version=mqtt.CallbackAPIVersion.VERSION2, client_id="heater")
-c.on_message=on_msg
-c.on_connect=lambda c,u,f,rc,p: c.subscribe(f"hebsiba/app/{MID}",qos=1)
-c.connect("127.0.0.1",port); c.loop_forever()
+# Behaves like the real device as seen in debug logs (December 2026).
+import json, sys, paho.mqtt.client as mqtt
+
+MID = sys.argv[2]
+PORT = int(sys.argv[1])
+st = {"0": "0", "1": "ESMLNOX", "2": "0", "3": "0", "4": "12", "5": "20", "6": "0", "7": "4",
+      "8": "0", "9": "0", "10": "0", "11": "00037", "12": "230", "13": "0", "14": "C", "15": "16",
+      "16": "0000", "17": "1", "18": "0", "19": "0000", "100": "01", "101": "m",
+      "102": "aabbccddeeff", "103": "2004", "104": "ESMLNOX", "105": MID, "106": "-50"}
+time_value = 3  # Wert, den hoch/runter im manuellen Modus verstellt
+
+
+def pub_state(c):
+    c.publish(f"hebsiba/device/state/{MID}", json.dumps(st), qos=1)
+
+
+def respond(c, cmd, value):
+    c.publish(f"hebsiba/device/{MID}", json.dumps({"device_response_type": 1, "response": {
+        "result": "1", "command": cmd, "value": value, "originate": "1", "address": "01"}}), qos=1)
+
+
+def on_msg(c, u, m):
+    global time_value
+    p = json.loads(m.payload)
+    if p["app_req_type"] == 9:
+        pub_state(c)
+        return
+    r = p["request"]
+    cmd, v = r["command"], r["value"]
+    if cmd == "1":
+        if v == "0":  # Ausschalten geht, Einschalten aus der Ferne nicht (wie echtes Gerät)
+            st["2"] = "0"
+            st["10"] = "0"
+        respond(c, cmd, v)
+    elif cmd == "2":
+        st["3"] = v
+        pub_state(c)
+        respond(c, cmd, v)
+    elif cmd in ("3", "4"):
+        if st["3"] == "0":
+            t = int(st["5"]) + (1 if cmd == "3" else -1)
+            st["5"] = f"{max(0, min(40, t)):02d}"
+            respond(c, cmd, st["5"])
+        else:
+            time_value += 1 if cmd == "3" else -1
+            respond(c, cmd, f"{time_value:02d}")
+    elif cmd == "5":
+        st["19"] = f"{int(v):04d}"
+        respond(c, cmd, v)
+    elif cmd == "6":
+        st["6"] = v
+        respond(c, cmd, v)
+    elif cmd == "a":
+        respond(c, "49", v)
+
+
+c = mqtt.Client(callback_api_version=mqtt.CallbackAPIVersion.VERSION2, client_id="heater")
+c.on_message = on_msg
+c.on_connect = lambda c, u, f, rc, p: c.subscribe(f"hebsiba/app/{MID}", qos=1)
+c.connect("127.0.0.1", PORT)
+c.loop_forever()
