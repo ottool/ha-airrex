@@ -1,0 +1,51 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Airrex (REXNORDIC)",
+        "description": "Sign in with your REXNORDIC app account.",
+        "data": {
+          "email": "Email",
+          "password": "Password"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Re-authenticate Airrex",
+        "description": "The password for {email} was rejected. Please enter it again.",
+        "data": {
+          "password": "Password"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Invalid email or password (or email not verified).",
+      "cannot_connect": "Cannot reach the REXNORDIC cloud.",
+      "no_devices": "No supported device (AH-500i/AH-900i) found in this account.",
+      "unknown": "Unexpected error, see log."
+    },
+    "abort": {
+      "already_configured": "This account is already configured.",
+      "reauth_successful": "Re-authenticated."
+    }
+  },
+  "entity": {
+    "climate": {
+      "heater": {
+        "state_attributes": {
+          "preset_mode": {
+            "state": {
+              "thermostat": "Thermostat",
+              "manuell": "Manual"
+            }
+          },
+          "fan_mode": {
+            "state": {
+              "low": "LO",
+              "high": "HI"
+            }
+          }
+        }
+      }
+    }
+  }
+}
