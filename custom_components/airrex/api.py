@@ -65,6 +65,22 @@ CA_FILE = Path(__file__).parent / "airrex_ca.crt"
 # Zertifikate gar nicht, deshalb kann "insecure" nötig sein.
 SSL_MODES = ("strict", "chain", "insecure")
 
+# Felder, die nie im Log landen dürfen
+REDACT_KEYS = {
+    "utk", "apw", "ptp", "uid", "ue", "email", "pw", "loc", "wid", "serialno", "_id",
+    "102", "broker_passwd", "passwd", "ssid",
+}
+
+
+def redact(obj: Any) -> Any:
+    """Zugangsdaten und persönliche Daten für Logs schwärzen."""
+    if isinstance(obj, dict):
+        return {k: ("**REDACTED**" if str(k) in REDACT_KEYS else redact(v)) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [redact(v) for v in obj]
+    return obj
+
+
 # Fehlercodes der Cloud, die auf falsche Zugangsdaten hindeuten
 AUTH_ERROR_CODES = {-101, -102, -103, -105, -106, -107, -110}
 RC_TEXTS = {
@@ -364,7 +380,6 @@ class AirrexCloud:
                     timeout=aiohttp.ClientTimeout(total=20),
                 ) as resp:
                     text = await resp.text()
-                    _LOGGER.debug("POST %s -> %s %s", url, resp.status, text[:500])
                     if mode != self.ssl_mode:
                         if mode == "insecure":
                             _LOGGER.warning(
@@ -375,9 +390,11 @@ class AirrexCloud:
                     try:
                         data = json.loads(text)
                     except ValueError as err:
+                        _LOGGER.debug("POST %s -> %s (kein JSON)", url, resp.status)
                         raise AirrexConnectionError(
                             f"Ungültige Antwort vom Server (HTTP {resp.status})"
                         ) from err
+                    _LOGGER.debug("POST %s -> %s %s", url, resp.status, redact(data))
                     return data
             except (aiohttp.ClientSSLError, ssl.SSLError) as err:
                 _LOGGER.debug("TLS-Modus %s fehlgeschlagen: %s", mode, err)
@@ -391,7 +408,7 @@ class AirrexCloud:
     def _check_rc(data: dict[str, Any], auth: bool = False) -> None:
         rc = _to_int(data.get("rc"))
         if rc is None:
-            raise AirrexConnectionError(f"Antwort ohne Ergebniscode: {data}")
+            raise AirrexConnectionError(f"Antwort ohne Ergebniscode: {redact(data)}")
         if rc >= 0:
             return
         text = RC_TEXTS.get(rc, f"Fehlercode {rc}")
@@ -428,7 +445,7 @@ class AirrexCloud:
                 try:
                     devices.append(AirrexDevice.from_api(item))
                 except (KeyError, TypeError, ValueError) as err:
-                    _LOGGER.warning("Gerät konnte nicht gelesen werden: %s (%s)", item, err)
+                    _LOGGER.warning("Gerät konnte nicht gelesen werden: %s (%s)", redact(item), err)
             total = _to_int(data.get("total_count")) or len(devices)
             index += len(items)
             if not items or index >= total:
@@ -607,7 +624,7 @@ class AirrexMqtt:
         except ValueError:
             _LOGGER.debug("MQTT <- %s (kein JSON): %r", topic, msg.payload[:200])
             return
-        _LOGGER.debug("MQTT <- %s %s", topic, payload)
+        _LOGGER.debug("MQTT <- %s %s", topic, redact(payload))
         if not isinstance(payload, dict):
             return
         mcu_id = topic.rsplit("/", 1)[-1]
