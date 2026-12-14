@@ -8,7 +8,7 @@
 - **Room model:** learns how fast the room cools down (sensor "Auskühlzeit", a measure for the
   insulation) and how fast the heater warms it up (sensor "Heizleistung"), taking the outdoor
   temperature into account. Outdoor source selectable in the options (weather entity or
-  sensor, default `weather.forecast_home`).
+  sensor, default: the first weather entity).
 - GitHub Actions: tests, hassfest and HACS validation; releases with notes from this changelog.
 
 ## 0.4.1

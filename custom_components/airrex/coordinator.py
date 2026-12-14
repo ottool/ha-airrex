@@ -415,7 +415,11 @@ class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
         src = self.entry.options.get(OPT_OUTDOOR)
         if src:
             return src
-        return DEFAULT_OUTDOOR if self.hass.states.get(DEFAULT_OUTDOOR) else None
+        if self.hass.states.get(DEFAULT_OUTDOOR):
+            return DEFAULT_OUTDOOR
+        # sonst die erste Wetter-Entität, z. B. weather.home
+        weather = sorted(self.hass.states.async_entity_ids("weather"))
+        return weather[0] if weather else None
 
     def outdoor_temperature(self) -> float | None:
         src = self.outdoor_source

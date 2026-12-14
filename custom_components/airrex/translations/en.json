@@ -83,7 +83,7 @@
               "external_hysteresis": "Heating starts at comfort temperature minus this value.",
               "learning": "Learns overshoot and lag per heating cycle and shifts the switching points (at most 1.5 K).",
               "min_on_minutes": "Against short cycling. Ignored when more than 1 K off.",
-              "outdoor_source": "For preheat time and insulation value. Empty uses weather.forecast_home if present."
+              "outdoor_source": "For preheat time and insulation value. Empty uses Home Assistant's weather entity."
             }
           },
           "sicherheit": {

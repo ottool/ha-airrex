@@ -83,7 +83,7 @@
               "external_hysteresis": "Heizen startet bei Wohlfühltemperatur minus diesem Wert.",
               "learning": "Lernt pro Heizzyklus Überschwingen und Nachlauf und verschiebt die Schaltpunkte (höchstens 1,5 K).",
               "min_on_minutes": "Gegen häufiges Takten. Gilt nicht, wenn es mehr als 1 K daneben liegt.",
-              "outdoor_source": "Für Vorheizzeit und Dämmwert. Leer lassen nimmt weather.forecast_home, falls vorhanden."
+              "outdoor_source": "Für Vorheizzeit und Dämmwert. Leer lassen nimmt die Wetter-Entität von Home Assistant."
             }
           },
           "sicherheit": {
