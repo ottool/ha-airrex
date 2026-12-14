@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.0
+
+- **Preheat:** entity "Warm um" and actions `airrex.vorheizen` / `airrex.vorheizen_abbrechen`.
+  Heating starts early enough to reach the comfort temperature at that time (plus 15 % and
+  5 minutes buffer). Sensors "Vorheizzeit" and "Vorheizen startet".
+- **Room model:** learns how fast the room cools down (sensor "Auskühlzeit", a measure for the
+  insulation) and how fast the heater warms it up (sensor "Heizleistung"), taking the outdoor
+  temperature into account. Outdoor source selectable in the options (weather entity or
+  sensor, default `weather.forecast_home`).
+- GitHub Actions: tests, hassfest and HACS validation; releases with notes from this changelog.
+
 ## 0.4.1
 
 - New name **Airrex-HA** and own icon (shipped in `brand/`, shown from Home Assistant 2026.3).

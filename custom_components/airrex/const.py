@@ -154,3 +154,11 @@ DEFAULT_CO_THRESHOLD = 50  # ppm
 
 # Dieselpreis aus einem beliebigen Sensor (z. B. Tankerkönig)
 OPT_PRICE_SENSOR = "price_sensor"
+
+# Außentemperatur und Vorheizen
+OPT_OUTDOOR = "outdoor_source"
+DEFAULT_OUTDOOR = "weather.forecast_home"
+SERVICE_PREHEAT = "vorheizen"
+SERVICE_PREHEAT_CANCEL = "vorheizen_abbrechen"
+PREHEAT_SAFETY = 1.15  # 15 % Puffer auf die berechnete Vorheizzeit
+PREHEAT_EXTRA_MIN = 5

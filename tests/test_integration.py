@@ -165,6 +165,25 @@ async def test_full_setup(hass, aioclient_mock):
         hass.config_entries.async_update_entry(entry, options={"allow_remote_off": False, "fuel_rate_lo": 1.05, "fuel_rate_hi": 1.42})
         await settle(5)
 
+        # Vorheizen: geplanter Zeitpunkt, Start wird berechnet
+        import time as _t
+        hass.states.async_set("weather.forecast_home", "cloudy", {"temperature": 0.0})
+        await hass.services.async_call("switch", "turn_off", {"entity_id": "switch.halle_heizen"}, blocking=True)
+        await settle(25)
+        await hass.services.async_call("airrex", "vorheizen", {"warm_um": "2099-01-01 08:00:00"}, blocking=True)
+        await settle(5)
+        assert hass.states.get("datetime.halle_warm_um").state.startswith("2099-01-01")
+        assert hass.states.get("sensor.halle_vorheizen_startet").state != "unknown"
+        assert hass.states.get("sensor.halle_vorheizzeit").state not in ("unknown", "unavailable")
+        # Zeitpunkt jetzt: startet sofort
+        coord = entry.runtime_data
+        coord.set_preheat(next(iter(coord.devices)), _t.time() + 60)
+        await settle(30)
+        assert hass.states.get("switch.halle_heizen").state == "on"
+        await hass.services.async_call("airrex", "vorheizen_abbrechen", {}, blocking=True)
+        await settle(3)
+        assert hass.states.get("datetime.halle_warm_um").state == "unknown"
+
         # Ausschalten und Timer sind standardmäßig gesperrt
         with pytest.raises(HomeAssistantError, match="gesperrt"):
             await hass.services.async_call("climate", "turn_off", {"entity_id": "climate.halle"}, blocking=True)

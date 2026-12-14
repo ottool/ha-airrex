@@ -14,6 +14,7 @@ Takten. Werte werden als gleitender Mittelwert gelernt und gespeichert.
 
 from __future__ import annotations
 
+import math
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -41,6 +42,11 @@ class DeviceLearn:
     rate_kph: float | None = None
     cycles: int = 0
     starts: list[float] = field(default_factory=list)
+    # Hallenmodell: Auskühlen dT/dt = -k (T - T_aussen), Heizen + p
+    k_per_h: float | None = None
+    p_kph: float | None = None
+    k_samples: int = 0
+    p_samples: int = 0
     # laufende Beobachtung (nicht gespeichert)
     phase: str | None = None  # "on" oder "off"
     phase_since: float = 0.0
@@ -48,6 +54,13 @@ class DeviceLearn:
     extreme: float | None = None
     observing: bool = False
     on_min_time: float | None = None
+    # Messfenster für das Hallenmodell (nicht gespeichert)
+    win_burning: bool | None = None
+    win_start: tuple[float, float, float] | None = None  # (t, T, T_aussen)
+    win_out_sum: float = 0.0
+    win_in_sum: float = 0.0
+    win_n: int = 0
+    win_phase_since: float = 0.0
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -56,6 +69,10 @@ class DeviceLearn:
             "rate_kph": self.rate_kph,
             "cycles": self.cycles,
             "starts": self.starts[-50:],
+            "k_per_h": self.k_per_h,
+            "p_kph": self.p_kph,
+            "k_samples": self.k_samples,
+            "p_samples": self.p_samples,
         }
 
     @classmethod
@@ -66,6 +83,10 @@ class DeviceLearn:
             rate_kph=d.get("rate_kph"),
             cycles=int(d.get("cycles", 0)),
             starts=list(d.get("starts", [])),
+            k_per_h=d.get("k_per_h"),
+            p_kph=d.get("p_kph"),
+            k_samples=int(d.get("k_samples", 0)),
+            p_samples=int(d.get("p_samples", 0)),
         )
 
     @property
@@ -82,6 +103,28 @@ class DeviceLearn:
         now = time.time() if now is None else now
         recent = [t for t in self.starts if now - t <= 7200]
         return round(len(recent) / 2, 1)
+
+
+# Startwerte, bis gelernt wurde
+DEFAULT_K = 0.08  # 1/h, Auskühlzeitkonstante 12,5 h
+DEFAULT_P = 4.0  # K/h Heizleistung bei gleicher Innen- und Außentemperatur
+MIN_WINDOW_S = 45 * 60
+MAX_WINDOW_S = 6 * 3600
+SKIP_AFTER_START_S = 10 * 60
+
+
+def preheat_hours(
+    t_in: float, t_out: float, target: float, k: float, p: float
+) -> float | None:
+    """Zeit bis zur Zieltemperatur. None = mit dieser Heizleistung nicht erreichbar."""
+    if t_in >= target:
+        return 0.0
+    if k <= 0:
+        return (target - t_in) / p if p > 0 else None
+    t_eq = t_out + p / k  # Temperatur, bei der Heizleistung und Verlust gleich sind
+    if t_eq <= target:
+        return None
+    return -math.log((t_eq - target) / (t_eq - t_in)) / k
 
 
 def _ema(old: float | None, new: float) -> float:
@@ -211,3 +254,79 @@ class Learner:
         if rate > 0:
             dev.rate_kph = round(_ema(dev.rate_kph, rate), 2)
             self._save()
+
+
+    # ------------------------------------------------------------------
+    # Hallenmodell: Dämmung (Auskühlen) und Heizleistung
+    # ------------------------------------------------------------------
+
+    def model(self, mcu_id: str) -> tuple[float, float]:
+        dev = self.get(mcu_id)
+        return (dev.k_per_h or DEFAULT_K, dev.p_kph or DEFAULT_P)
+
+    def observe_thermal(
+        self,
+        mcu_id: str,
+        burning: bool,
+        t_in: float | None,
+        t_out: float | None,
+        now: float | None = None,
+    ) -> None:
+        """Bei jedem Messwert aufrufen. Lernt aus Phasen ohne und mit Flamme."""
+        if t_in is None or t_out is None:
+            return
+        now = time.time() if now is None else now
+        dev = self.get(mcu_id)
+        if dev.win_burning is None or dev.win_burning != burning or dev.win_start is None:
+            self._close_window(dev, now, t_in)
+            dev.win_burning = burning
+            dev.win_phase_since = now
+            dev.win_start = (now, t_in, t_out)
+            dev.win_out_sum = dev.win_in_sum = 0.0
+            dev.win_n = 0
+            return
+        if burning and now - dev.win_phase_since < SKIP_AFTER_START_S:
+            # Anlaufphase nicht werten, Fenster nachziehen
+            dev.win_start = (now, t_in, t_out)
+            return
+        dev.win_out_sum += t_out
+        dev.win_in_sum += t_in
+        dev.win_n += 1
+        if now - dev.win_start[0] >= MAX_WINDOW_S:
+            self._close_window(dev, now, t_in)
+            dev.win_start = (now, t_in, t_out)
+            dev.win_out_sum = dev.win_in_sum = 0.0
+            dev.win_n = 0
+
+    def _close_window(self, dev: DeviceLearn, now: float, t_in: float) -> None:
+        if dev.win_start is None or dev.win_n == 0 or dev.win_burning is None:
+            return
+        t0, temp0, _ = dev.win_start
+        hours = (now - t0) / 3600
+        if now - t0 < MIN_WINDOW_S:
+            return
+        out = dev.win_out_sum / dev.win_n
+        if not dev.win_burning:
+            # Auskühlen: k aus dem Abstand zur Außentemperatur
+            d0, d1 = temp0 - out, t_in - out
+            if d0 < 2 or d1 <= 0.3 or d1 >= d0:
+                return
+            k = math.log(d0 / d1) / hours
+            if 0.005 < k < 2:
+                dev.k_per_h = round(_ema(dev.k_per_h, k), 4)
+                dev.k_samples += 1
+                self._save()
+        else:
+            k = dev.k_per_h or DEFAULT_K
+            mean_in = dev.win_in_sum / dev.win_n
+            p = (t_in - temp0) / hours + k * (mean_in - out)
+            if 0.2 < p < 50:
+                dev.p_kph = round(_ema(dev.p_kph, p), 2)
+                dev.p_samples += 1
+                self._save()
+
+    def preheat_hours(
+        self, mcu_id: str, t_in: float, t_out: float, target: float
+    ) -> float | None:
+        k, p = self.model(mcu_id)
+        return preheat_hours(t_in, t_out, target, k, p)

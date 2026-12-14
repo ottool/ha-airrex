@@ -39,3 +39,31 @@ async def test_min_times_against_cycling(hass):
     d, t = run(lr, 15, [13.4], demand=d, t=t)
     assert d is True
     assert MIN_OFF_S > 0
+
+
+async def test_thermal_model_learns_k_and_p(hass):
+    import math
+    from custom_components.airrex.learning import preheat_hours
+
+    lr = Learner(hass, "z")
+    k_true, p_true, out = 0.1, 5.0, 0.0
+    t, temp = 0.0, 15.0
+    # 3 h auskühlen ohne Flamme
+    for _ in range(36):
+        lr.observe_thermal("m", False, temp, out, now=t)
+        t += 300
+        temp = out + (temp - out) * math.exp(-k_true * 300 / 3600)
+    # 3 h heizen
+    for _ in range(36):
+        lr.observe_thermal("m", True, temp, out, now=t)
+        t += 300
+        temp += (p_true - k_true * (temp - out)) * 300 / 3600
+    lr.observe_thermal("m", False, temp, out, now=t)  # Fenster schließen
+    dev = lr.get("m")
+    assert abs(dev.k_per_h - k_true) < 0.01, dev.k_per_h
+    assert abs(dev.p_kph - p_true) < 0.6, dev.p_kph
+    # Vorheizzeit: von 5 auf 15 °C bei 0 °C außen
+    h = preheat_hours(5, 0, 15, k_true, p_true)
+    assert 2.5 < h < 3.5
+    # nicht erreichbar, wenn Gleichgewicht unter dem Ziel liegt
+    assert preheat_hours(5, -40, 15, k_true, p_true) is None

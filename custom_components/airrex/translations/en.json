@@ -75,13 +75,15 @@
               "external_hysteresis": "Switching gap (K)",
               "learning": "Learning control",
               "min_on_minutes": "Minimum run time (minutes)",
-              "min_off_minutes": "Minimum pause (minutes)"
+              "min_off_minutes": "Minimum pause (minutes)",
+              "outdoor_source": "Outdoor temperature (weather or sensor)"
             },
             "data_description": {
               "external_sensor": "Sensor at your workplace. Heating runs until it reaches the comfort temperature. If it fails, the heater regulates by itself.",
               "external_hysteresis": "Heating starts at comfort temperature minus this value.",
               "learning": "Learns overshoot and lag per heating cycle and shifts the switching points (at most 1.5 K).",
-              "min_on_minutes": "Against short cycling. Ignored when more than 1 K off."
+              "min_on_minutes": "Against short cycling. Ignored when more than 1 K off.",
+              "outdoor_source": "For preheat time and insulation value. Empty uses weather.forecast_home if present."
             }
           },
           "sicherheit": {
@@ -155,6 +157,34 @@
     "regelung_zuruecksetzen": {
       "name": "Reset learned control",
       "description": "Delete the learned values of the external thermostat, e.g. after moving the heater.",
+      "fields": {
+        "geraet": {
+          "name": "Device",
+          "description": "Only needed with several heaters."
+        }
+      }
+    },
+    "vorheizen": {
+      "name": "Preheat",
+      "description": "Have the room warm at a given time. Heating starts early enough, based on learned insulation, heating power and outdoor temperature.",
+      "fields": {
+        "geraet": {
+          "name": "Device",
+          "description": "Only needed with several heaters."
+        },
+        "warm_um": {
+          "name": "Warm at",
+          "description": "When the comfort temperature should be reached."
+        },
+        "temperatur": {
+          "name": "Temperature",
+          "description": "Optional, otherwise the comfort temperature."
+        }
+      }
+    },
+    "vorheizen_abbrechen": {
+      "name": "Cancel preheat",
+      "description": "Delete the planned preheat.",
       "fields": {
         "geraet": {
           "name": "Device",

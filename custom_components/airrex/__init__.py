@@ -13,6 +13,8 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
+    SERVICE_PREHEAT,
+    SERVICE_PREHEAT_CANCEL,
     DEFAULT_REFUEL_LITERS,
     DOMAIN,
     SERVICE_REFUEL,
@@ -26,6 +28,7 @@ PLATFORMS: list[Platform] = [
     Platform.BINARY_SENSOR,
     Platform.BUTTON,
     Platform.CLIMATE,
+    Platform.DATETIME,
     Platform.NUMBER,
     Platform.SENSOR,
     Platform.SWITCH,
@@ -62,6 +65,13 @@ SET_PRICE_SCHEMA = vol.Schema(
     }
 )
 DEVICE_SCHEMA = vol.Schema({vol.Optional(ATTR_DEVICE): cv.string})
+PREHEAT_SCHEMA = vol.Schema(
+    {
+        vol.Optional(ATTR_DEVICE): cv.string,
+        vol.Required("warm_um"): cv.datetime,
+        vol.Optional("temperatur"): vol.All(vol.Coerce(float), vol.Range(min=1, max=40)),
+    }
+)
 
 type AirrexConfigEntry = ConfigEntry[AirrexCoordinator]
 
@@ -123,6 +133,23 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         coordinator.learner.reset(mcu_id)
         coordinator.async_update_listeners()
 
+    async def _preheat(call: ServiceCall) -> None:
+        from homeassistant.util import dt as dt_util
+
+        coordinator, mcu_id = _find(call)
+        when = call.data["warm_um"]
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=dt_util.get_default_time_zone())
+        coordinator.set_preheat(mcu_id, when.timestamp(), call.data.get("temperatur"))
+
+    async def _preheat_cancel(call: ServiceCall) -> None:
+        coordinator, mcu_id = _find(call)
+        coordinator.set_preheat(mcu_id, None)
+
+    hass.services.async_register(DOMAIN, SERVICE_PREHEAT, _preheat, schema=PREHEAT_SCHEMA)
+    hass.services.async_register(
+        DOMAIN, SERVICE_PREHEAT_CANCEL, _preheat_cancel, schema=DEVICE_SCHEMA
+    )
     hass.services.async_register(DOMAIN, SERVICE_SET_PRICE, _set_price, schema=SET_PRICE_SCHEMA)
     hass.services.async_register(
         DOMAIN, SERVICE_RESET_LEARNING, _reset_learning, schema=DEVICE_SCHEMA
@@ -145,6 +172,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AirrexConfigEntry) -> bo
     if coordinator.co_alarm_now():
         for mcu_id in coordinator.devices:
             hass.async_create_task(coordinator.async_co_shutdown(mcu_id, "Alarm beim Start"))
+    entry.async_on_unload(coordinator.async_start_preheat_timer())
     entry.async_on_unload(lambda: coordinator.unsub_external())
     entry.async_on_unload(lambda: coordinator.unsub_co())
     return True
