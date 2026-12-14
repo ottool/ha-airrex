@@ -11,13 +11,15 @@ from typing import Any
 from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryNotReady,
     HomeAssistantError,
 )
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .api import (
@@ -30,6 +32,7 @@ from .api import (
     HeaterState,
     normalize_state,
 )
+from .fuel import FuelBook
 from .const import (
     CMD_FAN_LEVEL,
     CMD_LOCK,
@@ -40,8 +43,16 @@ from .const import (
     CMD_TEMP_UP,
     CONF_VERIFY_SSL_MODE,
     DEFAULT_COMFORT_TEMP,
+    DEFAULT_EXT_HYSTERESIS,
     DEFAULT_STANDBY_TEMP,
     DOMAIN,
+    EXT_BOOST_OFFSET,
+    EXT_ECO_OFFSET,
+    EXT_MIN_INTERVAL_S,
+    OPT_EXT_HYSTERESIS,
+    OPT_EXT_SENSOR,
+    OPT_TANK_CAPACITY,
+    TANK_CAPACITY,
     FUEL_RATES,
     OPT_ALLOW_REMOTE_OFF,
     OPT_RATE_HI,
@@ -93,12 +104,20 @@ class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
         # Wohlfühl- und Bereitschaftstemperatur je Gerät (von Number-Entitäten gesetzt)
         self.comfort_temp: dict[str, float] = {}
         self.standby_temp: dict[str, float] = {}
+        # Regelung (Sparbetrieb / externer Thermostat)
+        self.eco: dict[str, bool] = {}
+        self.heating_on: dict[str, bool] = {}
+        self._demand: dict[str, bool] = {}
+        self._last_regulation: dict[str, float] = {}
+        self.fuel = FuelBook(hass, entry.entry_id)
+        self.unsub_external = lambda: None
 
     # ------------------------------------------------------------------
     # Start / Stopp
     # ------------------------------------------------------------------
 
     async def async_setup(self) -> None:
+        await self.fuel.async_load()
         try:
             await self.cloud.login()
             devices = await self.cloud.get_devices()
@@ -152,6 +171,7 @@ class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
         if self.mqtt is not None:
             await self.hass.async_add_executor_job(self.mqtt.disconnect)
             self.mqtt = None
+        await self.fuel.async_save()
         await super().async_shutdown()
 
     # ------------------------------------------------------------------
@@ -223,7 +243,12 @@ class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
             if new_state.power:
                 persistent_notification.async_dismiss(self.hass, self._notification_id(mcu_id))
             self.states[mcu_id] = new_state
+            self.fuel.sample(
+                mcu_id, bool(new_state.power and new_state.burning), self.fuel_rate_now(mcu_id) or 0.0
+            )
             self.async_set_updated_data(dict(self.states))
+            if self.is_regulated(mcu_id):
+                self.hass.async_create_task(self.async_regulate(mcu_id))
         else:
             response = payload.get("response") or {}
             command = str(response.get("command", ""))
@@ -288,12 +313,49 @@ class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
             return None
         if not st.power or not st.burning:
             return 0.0
+        real = self.fuel.get(mcu_id).real_rate
+        if real is not None:
+            return round(real, 3)
         lo, hi = self.fuel_rates(mcu_id)
         if st.oil_pump == POWER_HI:
             return hi
         if st.oil_pump == POWER_LO:
             return lo
         return hi
+
+    def tank_capacity(self, mcu_id: str) -> float:
+        dev = self.devices.get(mcu_id)
+        default = TANK_CAPACITY.get(dev.model if dev else "", TANK_CAPACITY["AH-500i"])
+        return float(self.entry.options.get(OPT_TANK_CAPACITY, default))
+
+    def tank_estimate_from_level(self, mcu_id: str) -> float | None:
+        """Tankinhalt grob aus der Tankanzeige (20-%-Schritte)."""
+        st = self.states.get(mcu_id)
+        if st is None or st.fuel_percent is None:
+            return None
+        return self.tank_capacity(mcu_id) * st.fuel_percent / 100
+
+    def tank_liters(self, mcu_id: str) -> float | None:
+        liters = self.fuel.get(mcu_id).tank_liters
+        return liters if liters is not None else self.tank_estimate_from_level(mcu_id)
+
+    def async_refuel(
+        self, mcu_id: str, liters: float, price: float | None = None, full: bool = False
+    ) -> None:
+        capacity = self.tank_capacity(mcu_id)
+        if full and liters <= 0:
+            # Nur "Tank ist voll" melden, ohne Menge
+            self.fuel.set_tank(mcu_id, capacity)
+        else:
+            self.fuel.refuel(
+                mcu_id,
+                liters,
+                capacity,
+                price=price,
+                full=full,
+                tank_estimate=self.tank_estimate_from_level(mcu_id),
+            )
+        self.async_update_listeners()
 
     def get_comfort_temp(self, mcu_id: str) -> float:
         return self.comfort_temp.get(mcu_id, DEFAULT_COMFORT_TEMP)
@@ -306,6 +368,8 @@ class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
         st = self.states.get(mcu_id)
         if st is None or st.power is None:
             return None
+        if self.is_regulated(mcu_id):
+            return bool(st.power) and self.heating_on.get(mcu_id, False)
         if not st.power or st.config_temp is None:
             return False
         if st.mode != MODE_THERMOSTAT:
@@ -319,8 +383,138 @@ class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
                 "Die Heizung ist ausgeschaltet und lässt sich aus der Ferne nicht einschalten. "
                 "Bitte am Gerät einschalten."
             )
+        if self.is_regulated(mcu_id):
+            self.heating_on[mcu_id] = enabled
+            self.async_update_listeners()
+            await self.async_regulate(mcu_id, force=True, raise_errors=True)
+            return
         target = self.get_comfort_temp(mcu_id) if enabled else self.get_standby_temp(mcu_id)
         await self.async_set_temperature(mcu_id, target)
+
+    # ------------------------------------------------------------------
+    # Regelung: Sparbetrieb und externer Thermostat
+    # ------------------------------------------------------------------
+
+    @property
+    def external_sensor(self) -> str | None:
+        return self.entry.options.get(OPT_EXT_SENSOR) or None
+
+    @property
+    def external_hysteresis(self) -> float:
+        return float(self.entry.options.get(OPT_EXT_HYSTERESIS, DEFAULT_EXT_HYSTERESIS))
+
+    def external_temperature(self) -> float | None:
+        entity_id = self.external_sensor
+        if not entity_id:
+            return None
+        state = self.hass.states.get(entity_id)
+        if state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN, ""):
+            return None
+        try:
+            value = float(state.state)
+        except ValueError:
+            value = state.attributes.get("current_temperature")
+            if value is None:
+                return None
+            value = float(value)
+        return value
+
+    def is_regulated(self, mcu_id: str) -> bool:
+        """Wird die Solltemperatur des Geräts von Home Assistant nachgeführt?"""
+        return bool(self.external_sensor) or self.eco.get(mcu_id, False)
+
+    def target_for_climate(self, mcu_id: str) -> float | None:
+        """Solltemperatur, die das Klima-Element zeigt."""
+        if self.is_regulated(mcu_id):
+            if self.heating_on.get(mcu_id, False):
+                return self.get_comfort_temp(mcu_id)
+            return self.get_standby_temp(mcu_id)
+        st = self.states.get(mcu_id)
+        return None if st is None else st.config_temp
+
+    def desired_device_temp(self, mcu_id: str) -> int | None:
+        """Solltemperatur, die das Gerät gerade bekommen soll."""
+        st = self.states.get(mcu_id)
+        if st is None or not st.power:
+            return None
+        standby = int(round(self.get_standby_temp(mcu_id)))
+        comfort = self.get_comfort_temp(mcu_id)
+        eco = self.eco.get(mcu_id, False)
+        room = st.current_temp
+        if not self.heating_on.get(mcu_id, False):
+            self._demand[mcu_id] = False
+            desired = standby
+        elif self.external_sensor:
+            ext = self.external_temperature()
+            if ext is None:
+                # Sensor weg: Gerät regelt selbst auf die Wohlfühltemperatur
+                desired = int(round(comfort))
+            else:
+                demand = self._demand.get(mcu_id, False)
+                if ext <= comfort - self.external_hysteresis:
+                    demand = True
+                elif ext >= comfort:
+                    demand = False
+                self._demand[mcu_id] = demand
+                if not demand:
+                    desired = standby
+                elif room is None:
+                    desired = int(round(comfort))
+                else:
+                    desired = int(room) + (EXT_ECO_OFFSET if eco else EXT_BOOST_OFFSET)
+        elif room is None:
+            desired = int(round(comfort))
+        else:
+            # Sparbetrieb mit Gerätefühler: Ziel nur knapp über dem Raum, dann
+            # wählt das Gerät LO. Schrittweise bis zur Wohlfühltemperatur.
+            desired = min(int(round(comfort)), int(room) + EXT_ECO_OFFSET)
+        return max(MIN_TEMP, min(MAX_TEMP, desired))
+
+    async def async_regulate(
+        self, mcu_id: str, force: bool = False, raise_errors: bool = False
+    ) -> None:
+        if not self.is_regulated(mcu_id):
+            return
+        st = self.states.get(mcu_id)
+        if st is None or not st.power or st.mode != MODE_THERMOSTAT or st.config_temp is None:
+            return
+        lock = self._temp_locks.setdefault(mcu_id, asyncio.Lock())
+        if lock.locked() and not force:
+            return
+        before = self._demand.get(mcu_id)
+        desired = self.desired_device_temp(mcu_id)
+        if desired is None or desired == st.config_temp:
+            return
+        now = time.monotonic()
+        changed_demand = before != self._demand.get(mcu_id)
+        if (
+            not force
+            and not changed_demand
+            and now - self._last_regulation.get(mcu_id, 0.0) < EXT_MIN_INTERVAL_S
+        ):
+            return
+        self._last_regulation[mcu_id] = now
+        _LOGGER.debug("Regelung %s: Gerätesoll %s -> %s", mcu_id, st.config_temp, desired)
+        try:
+            await self.async_set_temperature(mcu_id, desired)
+        except HomeAssistantError as err:
+            if raise_errors:
+                raise
+            _LOGGER.warning("Regelung: Solltemperatur setzen fehlgeschlagen: %s", err)
+
+    @callback
+    def async_track_external(self):
+        """Auf Änderungen des externen Fühlers reagieren. Gibt die Abmeldung zurück."""
+        if not self.external_sensor:
+            return lambda: None
+
+        @callback
+        def _changed(event: Event) -> None:
+            self.async_update_listeners()
+            for mcu_id in self.devices:
+                self.hass.async_create_task(self.async_regulate(mcu_id))
+
+        return async_track_state_change_event(self.hass, [self.external_sensor], _changed)
 
     async def _async_wait_for(
         self, mcu_id: str, predicate, timeout: float

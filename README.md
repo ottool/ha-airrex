@@ -28,7 +28,10 @@ The heater's own safety cut-offs (tilt, overheating, flame monitoring) stay acti
 |---|---|
 | Climate | target temperature 0 to 40 °C, preset thermostat/manual, LO/HI |
 | Switch "Heizen" (heating) | pauses heating without turning the heater off: sets the target to a standby temperature (default 0 °C, the lowest the heater accepts) and back to a comfort temperature (default 18 °C), both adjustable. The heater stays on, so it can be restarted remotely |
-| Fuel consumption | current l/h and total litres, estimated from the manufacturer figures while the flame is on (AH-500i 1.05 / 1.42 l/h, AH-900i 1.81 / 2.3 l/h, adjustable in the options). The total sensor works in the energy dashboard |
+| Fuel consumption | current l/h and total litres, estimated from the manufacturer figures while the flame is on (AH-500i 1.05 / 1.42 l/h, AH-900i 1.81 / 2.3 l/h, adjustable in the options). Once the refuel log has enough data, the measured consumption is used instead. The total sensor works in the energy dashboard |
+| Refuel log | action `airrex.tanken` (litres, default 20, optional price per litre, "filled up"). Sensors: diesel in tank (l), range (h), burner hours, refuelled total, fuel cost, measured consumption (l/h). Partial fills work, see below |
+| Switch "Sparbetrieb" (economy) | keeps the heater's target only 2 °C above its room reading and raises it step by step, so the heater picks LO instead of HI |
+| External thermostat | optional temperature sensor in the options. Home Assistant then heats until that sensor reaches the comfort temperature |
 | Binary sensor "Fernstart möglich" | on while the heater is switched on, i.e. it can be started remotely via the target temperature |
 | Sensors | room temperature, target temperature, fuel level (20 % steps), error (ER0 to ER9, OIL) |
 | Binary sensors | flame, problem, fuel low, online |
@@ -48,7 +51,43 @@ The heater's own safety cut-offs (tilt, overheating, flame monitoring) stay acti
   is 2 °C below target.
 - The target temperature can only be stepped up or down by 1 °C, so larger changes take a few seconds.
 - Cloud only, no local control.
-- LO/HI switching is not confirmed yet.
+- LO/HI: in thermostat mode the heater picks LO or HI by itself, depending on how far the room
+  is below the target. A cold room with a high target therefore runs on HI for a long time.
+  Use the "Sparbetrieb" switch to avoid that. The "Leistungsstufe" sensor shows the setting for
+  manual mode, not necessarily the live stage in thermostat mode. Selecting LO/HI from Home
+  Assistant is not confirmed yet.
+
+## Refuel log
+
+Log every refuel with the action `airrex.tanken`, e.g. as a dashboard button:
+
+```yaml
+action: airrex.tanken
+data:
+  liter: 20            # full 20 l can, use 10 for half a can
+  preis_pro_liter: 1.79 # optional
+  voll: false           # true if the tank is full afterwards
+```
+
+The measured consumption is the litres refuelled after the first logged refuel divided by the
+burner hours between the first and the latest refuel. With regular partial refuels the value
+gets better over time, between two "filled up" refuels it is exact. It is shown after 2 burner
+hours and then replaces the manufacturer figures in all estimates. Correct the tank content
+with `airrex.tankinhalt_setzen` if needed. Tank size is set in the options (AH-500i 45 l, AH-900i 70 l).
+
+## External thermostat and economy mode
+
+The heater can only be given a target temperature, it measures the room itself at the unit.
+With an external sensor (options), Home Assistant decides when to heat: heat demand when the
+sensor is the switching gap (default 0.5 °C) below the comfort temperature, no demand once it
+is reached. While there is demand, the heater's target is set just above its own room reading:
+2 °C with "Sparbetrieb" on (LO), 6 °C without (HI). Without demand it goes to the standby
+temperature. If the sensor becomes unavailable, the heater regulates to the comfort
+temperature by itself. The climate entity then shows the external temperature and the comfort
+temperature, the heater's own values are in the attributes.
+
+Without an external sensor, "Sparbetrieb" raises the target in 2 °C steps above the room
+reading up to the comfort temperature.
 
 ## Installation
 
@@ -95,6 +134,18 @@ Die App funktioniert parallel weiter.
   Die Heizung bleibt dabei eingeschaltet und lässt sich jederzeit aus der Ferne wieder starten.
 - **Dieselverbrauch:** geschätzt aus den Herstellerangaben (AH-500i 1,05 / 1,42 l/h), nur solange
   die Flamme brennt. Der Gesamtzähler in Litern lässt sich im Energie-Dashboard verwenden.
+- **LO/HI:** Im Thermostatbetrieb wählt das Gerät die Stufe selbst nach dem Abstand zwischen
+  Raum und Soll. Kalte Halle plus 18 °C Wohlfühltemperatur heißt lange HI. Abhilfe: Schalter
+  **Sparbetrieb**. Dann setzt Home Assistant das Gerätesoll nur 2 °C über die Raumtemperatur am
+  Gerät und zieht es schrittweise nach, das Gerät bleibt auf LO.
+- **Tankbuch:** Aktion `airrex.tanken` mit Litern (Standard 20, halber Kanister 10), optional
+  Preis pro Liter und "voll getankt". Daraus: Diesel im Tank, Reichweite, Brennstunden, Kosten
+  und **echter Verbrauch** (getankte Liter nach dem ersten Eintrag geteilt durch die Brennstunden
+  bis zum letzten Eintrag). Teilbetankungen funktionieren, der Wert wird mit jedem Tanken genauer.
+  Sobald er da ist (ab 2 Brennstunden), ersetzt er die Herstellerangaben.
+- **Externer Thermostat:** In den Optionen einen Temperaturfühler wählen. Dann heizt die Anlage,
+  bis der Fühler die Wohlfühltemperatur erreicht (Start bei Wohlfühltemperatur minus
+  Schaltabstand, Standard 0,5 °C). Fällt der Fühler aus, regelt das Gerät selbst.
 - **Installation:** HACS > Benutzerdefinierte Repositories > `https://github.com/ottool/ha-airrex`,
   Typ Integration. Danach unter Geräte & Dienste "Airrex (REXNORDIC)" hinzufügen und mit dem
   Konto aus der App anmelden.

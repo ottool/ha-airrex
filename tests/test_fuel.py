@@ -1,0 +1,28 @@
+from custom_components.airrex.fuel import FuelBook
+
+
+async def test_fuel_book_real_rate(hass):
+    book = FuelBook(hass, "test")
+    t = 1000.0
+    book.sample("m", True, 1.42, now=t)
+    # erster Tankvorgang: Bezugspunkt, halber Kanister
+    book.refuel("m", 10, 45, price=1.80, tank_estimate=27)
+    assert book.get("m").tank_liters == 37
+    # 10 Stunden brennen, in 5-Minuten-Schritten
+    for _ in range(120):
+        t += 300
+        book.sample("m", True, 1.0, now=t)
+    assert round(book.get("m").burn_hours, 2) == 10
+    assert round(book.get("m").tank_liters, 2) == 27
+    assert book.get("m").real_rate is None  # noch kein zweiter Tankvorgang
+    book.refuel("m", 12, 45, price=1.90)
+    dev = book.get("m")
+    assert round(dev.real_rate, 3) == 1.2
+    assert dev.refueled_total == 22
+    assert round(dev.cost_total, 2) == round(10 * 1.8 + 12 * 1.9, 2)
+    # Lücken (Neustart) zählen nicht
+    book.sample("m", True, 1.0, now=t + 5000)
+    assert round(dev.burn_hours, 2) == 10
+    # Voll getankt setzt den Inhalt auf die Tankgröße
+    book.refuel("m", 5, 45, full=True)
+    assert dev.tank_liters == 45

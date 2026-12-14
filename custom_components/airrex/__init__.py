@@ -2,10 +2,17 @@
 
 from __future__ import annotations
 
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+import voluptuous as vol
 
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
+from homeassistant.const import Platform
+from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.typing import ConfigType
+
+from .const import DEFAULT_REFUEL_LITERS, DOMAIN, SERVICE_REFUEL, SERVICE_SET_TANK
 from .coordinator import AirrexCoordinator
 
 PLATFORMS: list[Platform] = [
@@ -16,7 +23,75 @@ PLATFORMS: list[Platform] = [
     Platform.SWITCH,
 ]
 
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+ATTR_DEVICE = "geraet"
+ATTR_LITERS = "liter"
+ATTR_PRICE = "preis_pro_liter"
+ATTR_FULL = "voll"
+
+REFUEL_SCHEMA = vol.Schema(
+    {
+        vol.Optional(ATTR_DEVICE): cv.string,
+        vol.Optional(ATTR_LITERS, default=DEFAULT_REFUEL_LITERS): vol.All(
+            vol.Coerce(float), vol.Range(min=0, max=200)
+        ),
+        vol.Optional(ATTR_PRICE): vol.All(vol.Coerce(float), vol.Range(min=0, max=20)),
+        vol.Optional(ATTR_FULL, default=False): cv.boolean,
+    }
+)
+SET_TANK_SCHEMA = vol.Schema(
+    {
+        vol.Optional(ATTR_DEVICE): cv.string,
+        vol.Required(ATTR_LITERS): vol.All(vol.Coerce(float), vol.Range(min=0, max=200)),
+    }
+)
+
 type AirrexConfigEntry = ConfigEntry[AirrexCoordinator]
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Aktionen für das Tankbuch registrieren."""
+
+    def _find(call: ServiceCall) -> tuple[AirrexCoordinator, str]:
+        coordinators: list[AirrexCoordinator] = [
+            e.runtime_data
+            for e in hass.config_entries.async_entries(DOMAIN)
+            if e.state is ConfigEntryState.LOADED
+        ]
+        wanted = call.data.get(ATTR_DEVICE)
+        if wanted:
+            device = dr.async_get(hass).async_get(wanted)
+            ids = {i[1] for i in device.identifiers if i[0] == DOMAIN} if device else {wanted}
+            for coordinator in coordinators:
+                for mcu_id in coordinator.devices:
+                    if mcu_id in ids:
+                        return coordinator, mcu_id
+            raise ServiceValidationError(f"Airrex-Gerät {wanted} nicht gefunden")
+        found = [(c, m) for c in coordinators for m in c.devices]
+        if len(found) != 1:
+            raise ServiceValidationError(
+                "Mehrere oder keine Airrex-Geräte gefunden, bitte das Gerät angeben"
+            )
+        return found[0]
+
+    async def _refuel(call: ServiceCall) -> None:
+        coordinator, mcu_id = _find(call)
+        coordinator.async_refuel(
+            mcu_id,
+            call.data[ATTR_LITERS],
+            price=call.data.get(ATTR_PRICE),
+            full=call.data[ATTR_FULL],
+        )
+
+    async def _set_tank(call: ServiceCall) -> None:
+        coordinator, mcu_id = _find(call)
+        coordinator.fuel.set_tank(mcu_id, call.data[ATTR_LITERS])
+        coordinator.async_update_listeners()
+
+    hass.services.async_register(DOMAIN, SERVICE_REFUEL, _refuel, schema=REFUEL_SCHEMA)
+    hass.services.async_register(DOMAIN, SERVICE_SET_TANK, _set_tank, schema=SET_TANK_SCHEMA)
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: AirrexConfigEntry) -> bool:
@@ -27,6 +102,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: AirrexConfigEntry) -> bo
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
     await coordinator.async_config_entry_first_refresh()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    coordinator.unsub_external = coordinator.async_track_external()
+    entry.async_on_unload(lambda: coordinator.unsub_external())
     return True
 
 
@@ -35,5 +112,10 @@ async def async_unload_entry(hass: HomeAssistant, entry: AirrexConfigEntry) -> b
 
 
 async def _async_options_updated(hass: HomeAssistant, entry: AirrexConfigEntry) -> None:
-    """Optionen geändert: Entitäten neu zeichnen (Werte werden live gelesen)."""
-    entry.runtime_data.async_update_listeners()
+    """Optionen geändert: externen Fühler neu verfolgen, Entitäten neu zeichnen."""
+    coordinator = entry.runtime_data
+    coordinator.unsub_external()
+    coordinator.unsub_external = coordinator.async_track_external()
+    coordinator.async_update_listeners()
+    for mcu_id in coordinator.devices:
+        hass.async_create_task(coordinator.async_regulate(mcu_id, force=True))

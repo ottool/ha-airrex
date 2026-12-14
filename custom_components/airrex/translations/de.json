@@ -52,14 +52,58 @@
     "step": {
       "init": {
         "title": "Airrex Optionen",
-        "description": "Verbrauchswerte laut Hersteller: AH-500i 1,05 / 1,42 l/h, AH-900i 1,81 / 2,3 l/h.",
+        "description": "Verbrauchswerte laut Hersteller: AH-500i 1,05 / 1,42 l/h, AH-900i 1,81 / 2,3 l/h. Tank: AH-500i 45 l, AH-900i 70 l.",
         "data": {
           "allow_remote_off": "Ausschalten aus der Ferne erlauben",
           "fuel_rate_lo": "Dieselverbrauch LO (l/h)",
-          "fuel_rate_hi": "Dieselverbrauch HI (l/h)"
+          "fuel_rate_hi": "Dieselverbrauch HI (l/h)",
+          "tank_capacity": "Tankgröße (l)",
+          "external_sensor": "Externer Temperaturfühler (optional)",
+          "external_hysteresis": "Schaltabstand externer Thermostat (K)"
         },
         "data_description": {
-          "allow_remote_off": "Aus Sicherheitsgründen lässt sich die Heizung aus der Ferne nicht wieder einschalten. Ohne diese Option sind Ausschalten und Abschalttimer in Home Assistant gesperrt. Zum Pausieren den Schalter „Heizen“ verwenden."
+          "allow_remote_off": "Aus Sicherheitsgründen lässt sich die Heizung aus der Ferne nicht wieder einschalten. Ohne diese Option sind Ausschalten und Abschalttimer in Home Assistant gesperrt. Zum Pausieren den Schalter „Heizen“ verwenden.",
+          "fuel_rate_lo": "Wird ersetzt durch den gemessenen Verbrauch aus dem Tankbuch, sobald genug Daten da sind.",
+          "external_sensor": "Mit Fühler regelt Home Assistant auf dessen Temperatur: Wärmebedarf, wenn der Fühler um den Schaltabstand unter der Wohlfühltemperatur liegt, aus bei Erreichen. Fällt der Fühler aus, regelt das Gerät selbst auf die Wohlfühltemperatur.",
+          "external_hysteresis": "Heizen startet bei Wohlfühltemperatur minus diesem Wert."
+        }
+      }
+    }
+  },
+  "services": {
+    "tanken": {
+      "name": "Tanken",
+      "description": "Tankvorgang eintragen. Daraus werden Tankinhalt, Kosten und echter Verbrauch berechnet.",
+      "fields": {
+        "geraet": {
+          "name": "Gerät",
+          "description": "Nur nötig bei mehreren Heizungen."
+        },
+        "liter": {
+          "name": "Liter",
+          "description": "Getankte Menge, z. B. 20 für einen vollen Kanister oder 10 für einen halben."
+        },
+        "preis_pro_liter": {
+          "name": "Preis pro Liter",
+          "description": "Optional, für die Kostenübersicht."
+        },
+        "voll": {
+          "name": "Voll getankt",
+          "description": "Tank ist danach randvoll. Macht die Messung genauer."
+        }
+      }
+    },
+    "tankinhalt_setzen": {
+      "name": "Tankinhalt setzen",
+      "description": "Geschätzten Tankinhalt korrigieren, ohne einen Tankvorgang einzutragen.",
+      "fields": {
+        "geraet": {
+          "name": "Gerät",
+          "description": "Nur nötig bei mehreren Heizungen."
+        },
+        "liter": {
+          "name": "Liter",
+          "description": "Aktueller Inhalt in Litern."
         }
       }
     }

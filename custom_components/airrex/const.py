@@ -114,3 +114,25 @@ POWER_HI = 2
 
 # Seriennummer-Präfixe aus der App (element/v.java)
 AH500I_SERIAL_PREFIXES = ("1111", "19TN")
+
+# Tankbuch
+OPT_TANK_CAPACITY = "tank_capacity"
+TANK_CAPACITY = {"AH-500i": 45.0, "AH-900i": 70.0}
+DEFAULT_REFUEL_LITERS = 20.0
+SERVICE_REFUEL = "tanken"
+SERVICE_SET_TANK = "tankinhalt_setzen"
+# Echter Verbrauch erst ab so vielen Brennstunden anzeigen
+MIN_HOURS_REAL_RATE = 2.0
+
+# Externer Thermostat
+OPT_EXT_SENSOR = "external_sensor"
+OPT_EXT_HYSTERESIS = "external_hysteresis"
+OPT_EXT_BOOST = "external_boost"
+DEFAULT_EXT_HYSTERESIS = 0.5
+DEFAULT_EXT_BOOST = 2.0
+# Abstand der Gerätesolltemperatur zur Geräteraumtemperatur.
+# Das Gerät zündet bei 2 K unter Soll und wählt HI/LO selbst nach dem Abstand.
+EXT_ECO_OFFSET = 2
+EXT_BOOST_OFFSET = 6
+# Mindestabstand zwischen zwei Nachführungen der Gerätesolltemperatur
+EXT_MIN_INTERVAL_S = 120

@@ -91,6 +91,13 @@ SENSORS: tuple[AirrexSensorDescription, ...] = (
         value_fn=lambda st: {1: "LO", 2: "HI"}.get(st.oil_pump)
         if st.oil_pump is not None
         else None,
+        attrs_fn=lambda st: {
+            "hinweis": "Im Thermostatbetrieb wählt das Gerät LO/HI selbst nach dem Abstand "
+            "zwischen Raum- und Solltemperatur. Dieser Wert ist die Einstellung für den "
+            "manuellen Betrieb."
+        }
+        if st.mode == 0
+        else {},
     ),
     AirrexSensorDescription(
         key="input_voltage",
@@ -175,6 +182,7 @@ async def async_setup_entry(
     for dev in coordinator.devices.values():
         entities.append(AirrexFuelRateSensor(coordinator, dev))
         entities.append(AirrexFuelTotalSensor(coordinator, dev))
+        entities.extend(AirrexBookSensor(coordinator, dev, desc) for desc in BOOK_SENSORS)
     async_add_entities(entities)
 
 
@@ -214,6 +222,11 @@ class AirrexFuelRateSensor(AirrexEntity, SensorEntity):
     @property
     def native_value(self) -> float | None:
         return self.coordinator.fuel_rate_now(self.mcu_id)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        real = self.coordinator.fuel.get(self.mcu_id).real_rate
+        return {"quelle": "gemessen (Tankbuch)" if real is not None else "Herstellerangabe"}
 
 
 class AirrexFuelTotalSensor(AirrexEntity, RestoreSensor):
@@ -275,3 +288,142 @@ class AirrexFuelTotalSensor(AirrexEntity, RestoreSensor):
     def extra_state_attributes(self) -> dict[str, Any]:
         lo, hi = self.coordinator.fuel_rates(self.mcu_id)
         return {"verbrauch_lo_l_h": lo, "verbrauch_hi_l_h": hi}
+
+
+# ----------------------------------------------------------------------
+# Tankbuch
+# ----------------------------------------------------------------------
+
+
+@dataclass(frozen=True, kw_only=True)
+class AirrexBookDescription(SensorEntityDescription):
+    value_fn: Callable[[Any, str], Any]
+    attrs_fn: Callable[[Any, str], dict[str, Any]] | None = None
+
+
+def _range_hours(c, mcu_id: str) -> float | None:
+    liters = c.tank_liters(mcu_id)
+    real = c.fuel.get(mcu_id).real_rate
+    rate = real if real is not None else c.fuel_rates(mcu_id)[1]
+    if liters is None or not rate:
+        return None
+    return round(liters / rate, 1)
+
+
+def _last_refuel(c, mcu_id: str) -> dict[str, Any]:
+    book = c.fuel.get(mcu_id)
+    if not book.refuels:
+        return {"tankvorgaenge": 0}
+    last = book.refuels[-1]
+    return {
+        "tankvorgaenge": len(book.refuels),
+        "zuletzt": datetime.fromtimestamp(last["time"], timezone.utc).isoformat(),
+        "zuletzt_liter": last["liters"],
+        "zuletzt_voll": last.get("full", False),
+    }
+
+
+BOOK_SENSORS: tuple[AirrexBookDescription, ...] = (
+    AirrexBookDescription(
+        key="tank_liters",
+        name="Diesel im Tank",
+        icon="mdi:barrel",
+        device_class=SensorDeviceClass.VOLUME_STORAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfVolume.LITERS,
+        suggested_display_precision=1,
+        value_fn=lambda c, m: None
+        if (v := c.tank_liters(m)) is None
+        else round(v, 2),
+        attrs_fn=lambda c, m: {
+            "tankgroesse_l": c.tank_capacity(m),
+            "quelle": "Tankbuch"
+            if c.fuel.get(m).tank_liters is not None
+            else "Tankanzeige (20-%-Schritte)",
+        },
+    ),
+    AirrexBookDescription(
+        key="range_hours",
+        name="Reichweite",
+        icon="mdi:timer-sand",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.HOURS,
+        suggested_display_precision=1,
+        value_fn=_range_hours,
+    ),
+    AirrexBookDescription(
+        key="burn_hours",
+        name="Brennstunden",
+        icon="mdi:fire-circle",
+        device_class=SensorDeviceClass.DURATION,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        native_unit_of_measurement=UnitOfTime.HOURS,
+        suggested_display_precision=1,
+        value_fn=lambda c, m: round(c.fuel.get(m).burn_hours, 3),
+    ),
+    AirrexBookDescription(
+        key="refueled_total",
+        name="Getankt gesamt",
+        icon="mdi:gas-station-outline",
+        device_class=SensorDeviceClass.VOLUME,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        native_unit_of_measurement=UnitOfVolume.LITERS,
+        suggested_display_precision=1,
+        value_fn=lambda c, m: round(c.fuel.get(m).refueled_total, 2),
+        attrs_fn=_last_refuel,
+    ),
+    AirrexBookDescription(
+        key="fuel_cost_total",
+        name="Dieselkosten gesamt",
+        icon="mdi:cash",
+        device_class=SensorDeviceClass.MONETARY,
+        state_class=SensorStateClass.TOTAL,
+        native_unit_of_measurement="EUR",
+        suggested_display_precision=2,
+        value_fn=lambda c, m: None
+        if (v := c.fuel.get(m).cost_total) is None
+        else round(v, 2),
+        attrs_fn=lambda c, m: {"letzter_preis_pro_liter": c.fuel.get(m).last_price},
+    ),
+    AirrexBookDescription(
+        key="fuel_rate_real",
+        name="Verbrauch gemessen",
+        icon="mdi:chart-line",
+        device_class=SensorDeviceClass.VOLUME_FLOW_RATE,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfVolumeFlowRate.LITERS_PER_HOUR,
+        suggested_display_precision=2,
+        value_fn=lambda c, m: None
+        if (v := c.fuel.get(m).real_rate) is None
+        else round(v, 3),
+        attrs_fn=lambda c, m: {
+            "brennstunden_messung": round(c.fuel.get(m).measured_hours, 2),
+            "liter_messung": round(c.fuel.get(m).measured_liters, 2),
+            "herstellerangabe_lo_hi": list(c.fuel_rates(m)),
+        },
+    ),
+)
+
+
+class AirrexBookSensor(AirrexEntity, SensorEntity):
+    """Werte aus dem Tankbuch. Bleiben auch ohne Verbindung verfügbar."""
+
+    entity_description: AirrexBookDescription
+
+    def __init__(self, coordinator, device, description: AirrexBookDescription) -> None:
+        super().__init__(coordinator, device, description.key)
+        self.entity_description = description
+
+    @property
+    def available(self) -> bool:
+        return True
+
+    @property
+    def native_value(self) -> Any:
+        return self.entity_description.value_fn(self.coordinator, self.mcu_id)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        if self.entity_description.attrs_fn is None:
+            return None
+        return self.entity_description.attrs_fn(self.coordinator, self.mcu_id)
