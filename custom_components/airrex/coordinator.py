@@ -594,6 +594,15 @@ class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
 
         return async_track_state_change_event(self.hass, [self.co_sensor], _changed)
 
+    def note_target_change(self, mcu_id: str, old: float, new: float) -> None:
+        """Wohlfühltemperatur von Hand geändert: sofort darauf reagieren.
+
+        Wer das Ziel anhebt, will Wärme jetzt und nicht erst nach der Mindestpause.
+        Wer es senkt, will nicht, dass sie noch die Mindestlaufzeit durchheizt.
+        """
+        if new != old:
+            self.learner.release_min_times(mcu_id)
+
     def get_comfort_temp(self, mcu_id: str) -> float:
         return self.comfort_temp.get(mcu_id, DEFAULT_COMFORT_TEMP)
 

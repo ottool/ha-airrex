@@ -153,6 +153,9 @@ class AirrexClimate(AirrexEntity, ClimateEntity):
                 temp = float(temp)
                 standby = self.coordinator.get_standby_temp(self.mcu_id)
                 if temp > standby:
+                    self.coordinator.note_target_change(
+                        self.mcu_id, self.coordinator.get_comfort_temp(self.mcu_id), temp
+                    )
                     self.coordinator.comfort_temp[self.mcu_id] = temp
                 await self.coordinator.async_set_heating(self.mcu_id, temp > standby)
             else:
