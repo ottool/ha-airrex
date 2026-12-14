@@ -48,12 +48,21 @@ async def test_thermal_model_learns_k_and_p(hass):
     lr = Learner(hass, "z")
     k_true, p_true, out = 0.1, 5.0, 0.0
     t, temp = 0.0, 15.0
-    # 3 h auskühlen ohne Flamme
-    for _ in range(36):
+    # 3,5 h auskühlen ohne Flamme (erste 45 min werden nicht gewertet)
+    for _ in range(42):
         lr.observe_thermal("m", False, temp, out, now=t)
         t += 300
         temp = out + (temp - out) * math.exp(-k_true * 300 / 3600)
-    # 3 h heizen
+    # mehrere kurze Heizläufe à 20 min, dazwischen 10 min Pause
+    for _ in range(6):
+        for _ in range(4):
+            lr.observe_thermal("m", True, temp, out, now=t)
+            t += 300
+            temp += (p_true - k_true * (temp - out)) * 300 / 3600
+        for _ in range(2):
+            lr.observe_thermal("m", False, temp, out, now=t)
+            t += 300
+            temp = out + (temp - out) * math.exp(-k_true * 300 / 3600)
     for _ in range(36):
         lr.observe_thermal("m", True, temp, out, now=t)
         t += 300
