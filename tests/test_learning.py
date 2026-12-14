@@ -67,3 +67,14 @@ async def test_thermal_model_learns_k_and_p(hass):
     assert 2.5 < h < 3.5
     # nicht erreichbar, wenn Gleichgewicht unter dem Ziel liegt
     assert preheat_hours(5, -40, 15, k_true, p_true) is None
+
+
+
+async def test_release_min_times(hass):
+    lr = Learner(hass, "r")
+    d, t = run(lr, 15, [14.0])
+    d, t = run(lr, 15, [15.2] * (MIN_ON_S // 60 + 1), demand=d, t=t)
+    assert d is False
+    # direkt danach Ziel auf 17 angehoben: Mindestpause wird aufgehoben
+    lr.release_min_times("m")
+    assert lr.decide("m", False, 15.5, 17, 1.0, now=t) is True

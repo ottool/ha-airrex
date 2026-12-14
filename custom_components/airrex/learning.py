@@ -330,3 +330,9 @@ class Learner:
     ) -> float | None:
         k, p = self.model(mcu_id)
         return preheat_hours(t_in, t_out, target, k, p)
+
+
+    def release_min_times(self, mcu_id: str) -> None:
+        """Mindestlauf- und Mindestpausenzeit einmalig aufheben (Ziel bewusst geändert)."""
+        dev = self.get(mcu_id)
+        dev.phase_since = 0.0

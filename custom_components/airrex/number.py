@@ -86,7 +86,10 @@ class AirrexPresetTemp(AirrexEntity, RestoreNumber):
         return self.coordinator.get_standby_temp(self.mcu_id)
 
     async def async_set_native_value(self, value: float) -> None:
+        old = self._value
         self._value = float(value)
         self._store()
+        if self._comfort:
+            self.coordinator.note_target_change(self.mcu_id, old, self._value)
         self.coordinator.async_update_listeners()
         await self.coordinator.async_regulate(self.mcu_id, force=True)

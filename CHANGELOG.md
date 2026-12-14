@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.1
+
+- Changing the comfort temperature by hand now takes effect immediately: the minimum pause
+  and minimum run time are lifted once, so raising the target right after the heater stopped
+  restarts it at once instead of after the pause.
+
 ## 0.7.0
 
 - **HI for heating up** (control mode "Manual LO"): more than X K below the comfort
