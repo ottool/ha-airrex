@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+
+- New name **Airrex-HA** and own icon (shipped in `brand/`, shown from Home Assistant 2026.3).
+
 ## 0.4.0
 
 - **Learning external thermostat:** learns per cycle how far the temperature keeps rising
