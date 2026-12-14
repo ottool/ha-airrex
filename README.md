@@ -1,4 +1,4 @@
-# Airrex (REXNORDIC) for Home Assistant
+# Airrex-HA: Airrex (REXNORDIC) heaters in Home Assistant
 
 Unofficial Home Assistant integration for Wi-Fi enabled **Airrex AH-500i** and **AH-900i**
 diesel infrared heaters. It uses the same cloud as the official REXNORDIC app
@@ -124,7 +124,7 @@ reading up to the comfort temperature.
 ### HACS
 
 1. HACS > ⋮ > Custom repositories > add `https://github.com/ottool/ha-airrex`, type *Integration*.
-2. Install **Airrex (REXNORDIC)** and restart Home Assistant.
+2. Install **Airrex-HA** and restart Home Assistant.
 
 ### Manual
 
@@ -132,7 +132,7 @@ Copy `custom_components/airrex` to `/config/custom_components/airrex` and restar
 
 ### Setup
 
-Settings > Devices & services > Add integration > **Airrex (REXNORDIC)**,
+Settings > Devices & services > Add integration > **Airrex-HA**,
 then sign in with your REXNORDIC app account. All supported heaters in the account are added.
 
 ## Troubleshooting
@@ -188,5 +188,5 @@ Die App funktioniert parallel weiter.
 - **Alles an einem Ort:** Die Optionen sind in Abschnitte gegliedert (Tank und Preis,
   Thermostat und Lernen, Sicherheit). Dieselpreis kann direkt ein Tankerkönig-Sensor sein.
 - **Installation:** HACS > Benutzerdefinierte Repositories > `https://github.com/ottool/ha-airrex`,
-  Typ Integration. Danach unter Geräte & Dienste "Airrex (REXNORDIC)" hinzufügen und mit dem
+  Typ Integration. Danach unter Geräte & Dienste "Airrex-HA" hinzufügen und mit dem
   Konto aus der App anmelden.
