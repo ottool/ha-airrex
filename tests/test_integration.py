@@ -108,6 +108,39 @@ async def test_full_setup(hass, aioclient_mock):
         await settle()
         assert float(hass.states.get("sensor.halle_dieselverbrauch_gesamt").state) > 0
 
+        # Sparbetrieb: Gerätesoll nur 2 K über Raum (12 °C), Anzeige zeigt Wohlfühltemperatur
+        await hass.services.async_call("switch", "turn_on", {"entity_id": "switch.halle_sparbetrieb"}, blocking=True)
+        await settle(25)
+        s = hass.states.get("climate.halle")
+        assert s.attributes["geraet_solltemperatur"] == 14, s.attributes
+        assert s.attributes["temperature"] == 19
+        assert hass.states.get("switch.halle_heizen").state == "on"
+        await hass.services.async_call("switch", "turn_off", {"entity_id": "switch.halle_heizen"}, blocking=True)
+        await settle(25)
+        assert hass.states.get("climate.halle").attributes["geraet_solltemperatur"] == 0
+        assert hass.states.get("switch.halle_heizen").state == "off"
+
+        # Externer Thermostat
+        hass.states.async_set("sensor.fuehler", "17.0")
+        hass.config_entries.async_update_entry(entry, options={"allow_remote_off": False, "fuel_rate_lo": 1.05, "fuel_rate_hi": 1.42, "external_sensor": "sensor.fuehler", "external_hysteresis": 0.5, "tank_capacity": 45})
+        await settle(5)
+        await hass.services.async_call("climate", "set_temperature", {"entity_id": "climate.halle", "temperature": 19}, blocking=True)
+        await settle(25)
+        s = hass.states.get("climate.halle")
+        assert s.attributes["current_temperature"] == 17
+        assert s.attributes["temperature"] == 19
+        assert s.attributes["geraet_solltemperatur"] == 14  # Sparbetrieb ist noch an
+        hass.states.async_set("sensor.fuehler", "19.2")
+        await settle(25)
+        assert hass.states.get("climate.halle").attributes["geraet_solltemperatur"] == 0
+        assert hass.states.get("switch.halle_heizen").state == "on"  # an, aber kein Wärmebedarf
+        await hass.services.async_call("switch", "turn_off", {"entity_id": "switch.halle_sparbetrieb"}, blocking=True)
+        hass.states.async_set("sensor.fuehler", "18.0")
+        await settle(25)
+        assert hass.states.get("climate.halle").attributes["geraet_solltemperatur"] == 18  # 12 + 6, HI
+        hass.config_entries.async_update_entry(entry, options={"allow_remote_off": False, "fuel_rate_lo": 1.05, "fuel_rate_hi": 1.42})
+        await settle(5)
+
         # Ausschalten und Timer sind standardmäßig gesperrt
         with pytest.raises(HomeAssistantError, match="gesperrt"):
             await hass.services.async_call("climate", "turn_off", {"entity_id": "climate.halle"}, blocking=True)
@@ -123,6 +156,17 @@ async def test_full_setup(hass, aioclient_mock):
         from homeassistant.components import persistent_notification
         notes = persistent_notification._async_get_or_create_notifications(hass)
         assert any("airrex" in k for k in notes), notes
+        # Tankbuch
+        await hass.services.async_call("airrex", "tanken", {"liter": 20, "preis_pro_liter": 1.8}, blocking=True)
+        await settle(3)
+        assert hass.states.get("sensor.halle_getankt_gesamt").state == "20.0"
+        assert float(hass.states.get("sensor.halle_diesel_im_tank").state) == 45.0  # 80 % von 45 l + 20 l, begrenzt
+        assert hass.states.get("sensor.halle_dieselkosten_gesamt").state == "36.0"
+        await hass.services.async_call("airrex", "tankinhalt_setzen", {"liter": 12.5}, blocking=True)
+        await settle(3)
+        assert hass.states.get("sensor.halle_diesel_im_tank").state == "12.5"
+        assert float(hass.states.get("sensor.halle_reichweite").state) > 0
+
         print(sorted(x.entity_id for x in hass.states.async_all() if "halle" in x.entity_id))
         assert await hass.config_entries.async_unload(entry.entry_id)
         await hass.async_block_till_done()

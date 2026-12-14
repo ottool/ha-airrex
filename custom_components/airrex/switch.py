@@ -8,6 +8,7 @@ from homeassistant.components.switch import SwitchEntity
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.restore_state import RestoreEntity
 
 from . import AirrexConfigEntry
 from .entity import AirrexEntity
@@ -20,11 +21,12 @@ async def async_setup_entry(
     entities: list[SwitchEntity] = []
     for dev in coordinator.devices.values():
         entities.append(AirrexHeatingSwitch(coordinator, dev))
+        entities.append(AirrexEcoSwitch(coordinator, dev))
         entities.append(AirrexLockSwitch(coordinator, dev))
     async_add_entities(entities)
 
 
-class AirrexHeatingSwitch(AirrexEntity, SwitchEntity):
+class AirrexHeatingSwitch(AirrexEntity, SwitchEntity, RestoreEntity):
     """Heizen an/aus, ohne die Heizung auszuschalten.
 
     An: Solltemperatur auf Wohlfühltemperatur.
@@ -38,6 +40,13 @@ class AirrexHeatingSwitch(AirrexEntity, SwitchEntity):
     def __init__(self, coordinator, device) -> None:
         super().__init__(coordinator, device, "heating")
 
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        # Für die Regelung (Sparbetrieb/externer Thermostat) merken, ob Heizen an war
+        last = await self.async_get_last_state()
+        if last is not None and last.state in ("on", "off"):
+            self.coordinator.heating_on.setdefault(self.mcu_id, last.state == "on")
+
     @property
     def available(self) -> bool:
         st = self.state_obj
@@ -49,16 +58,70 @@ class AirrexHeatingSwitch(AirrexEntity, SwitchEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        return {
+        attrs: dict[str, Any] = {
             "wohlfuehltemperatur": self.coordinator.get_comfort_temp(self.mcu_id),
             "bereitschaftstemperatur": self.coordinator.get_standby_temp(self.mcu_id),
         }
+        if self.coordinator.external_sensor:
+            attrs["externer_fuehler"] = self.coordinator.external_sensor
+            attrs["externe_temperatur"] = self.coordinator.external_temperature()
+            attrs["waermebedarf"] = self.coordinator._demand.get(self.mcu_id, False)
+        return attrs
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         await self.coordinator.async_set_heating(self.mcu_id, True)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         await self.coordinator.async_set_heating(self.mcu_id, False)
+
+
+class AirrexEcoSwitch(AirrexEntity, SwitchEntity, RestoreEntity):
+    """Sparbetrieb: Solltemperatur des Geräts nur knapp über der Raumtemperatur.
+
+    Das Gerät wählt im Thermostatbetrieb LO oder HI selbst, je nachdem wie weit der
+    Raum unter der Solltemperatur liegt. Mit großem Abstand (kalte Halle, hohe
+    Wohlfühltemperatur) läuft es deshalb dauerhaft auf HI. Im Sparbetrieb führt
+    Home Assistant die Solltemperatur schrittweise nach, so bleibt der Abstand klein.
+    """
+
+    _attr_name = "Sparbetrieb"
+    _attr_icon = "mdi:leaf"
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(self, coordinator, device) -> None:
+        super().__init__(coordinator, device, "eco")
+
+    @property
+    def available(self) -> bool:
+        return True
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        last = await self.async_get_last_state()
+        if last is not None and last.state == "on":
+            self.coordinator.eco[self.mcu_id] = True
+
+    @property
+    def is_on(self) -> bool:
+        return self.coordinator.eco.get(self.mcu_id, False)
+
+    async def _set(self, on: bool) -> None:
+        heating = self.coordinator.is_heating_enabled(self.mcu_id)
+        if heating is not None and not self.coordinator.is_regulated(self.mcu_id):
+            self.coordinator.heating_on[self.mcu_id] = heating
+        self.coordinator.eco[self.mcu_id] = on
+        self.coordinator.async_update_listeners()
+        if self.coordinator.is_regulated(self.mcu_id):
+            await self.coordinator.async_regulate(self.mcu_id, force=True)
+        elif self.coordinator.heating_on.get(self.mcu_id):
+            # Zurück zum normalen Betrieb: direkt auf die Wohlfühltemperatur
+            await self.coordinator.async_set_heating(self.mcu_id, True)
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self._set(True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self._set(False)
 
 
 class AirrexLockSwitch(AirrexEntity, SwitchEntity):

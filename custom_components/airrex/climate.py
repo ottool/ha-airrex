@@ -41,7 +41,6 @@ class AirrexClimate(AirrexEntity, ClimateEntity):
     _attr_fan_modes = [FAN_LOW, FAN_HIGH]
     _attr_min_temp = MIN_TEMP
     _attr_max_temp = MAX_TEMP
-    _attr_target_temperature_step = 1
     _attr_supported_features = (
         ClimateEntityFeature.TARGET_TEMPERATURE
         | ClimateEntityFeature.PRESET_MODE
@@ -81,6 +80,10 @@ class AirrexClimate(AirrexEntity, ClimateEntity):
 
     @property
     def native_current_temperature(self) -> float | None:
+        if self.coordinator.external_sensor:
+            ext = self.coordinator.external_temperature()
+            if ext is not None:
+                return ext
         st = self.state_obj
         return st.current_temp if st else None
 
@@ -89,7 +92,11 @@ class AirrexClimate(AirrexEntity, ClimateEntity):
         st = self.state_obj
         if st is None or st.mode != MODE_THERMOSTAT:
             return None
-        return st.config_temp
+        return self.coordinator.target_for_climate(self.mcu_id)
+
+    @property
+    def target_temperature_step(self) -> float:
+        return 0.5 if self.coordinator.is_regulated(self.mcu_id) else 1
 
     @property
     def preset_mode(self) -> str | None:
@@ -111,11 +118,17 @@ class AirrexClimate(AirrexEntity, ClimateEntity):
         st = self.state_obj
         if st is None:
             return {}
-        return {
+        attrs = {
             "fehler": st.error_text,
             "tankstand_prozent": st.fuel_percent,
             "temperatur_unter_messbereich": st.current_temp_low,
         }
+        if self.coordinator.is_regulated(self.mcu_id):
+            attrs["geraet_solltemperatur"] = st.config_temp
+            attrs["geraet_raumtemperatur"] = st.current_temp
+            attrs["sparbetrieb"] = self.coordinator.eco.get(self.mcu_id, False)
+            attrs["externer_fuehler"] = self.coordinator.external_sensor
+        return attrs
 
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         await self.coordinator.async_set_power(self.mcu_id, hvac_mode == HVACMode.HEAT)
@@ -130,7 +143,16 @@ class AirrexClimate(AirrexEntity, ClimateEntity):
         if (mode := kwargs.get(ATTR_HVAC_MODE)) is not None:
             await self.async_set_hvac_mode(mode)
         if (temp := kwargs.get(ATTR_TEMPERATURE)) is not None:
-            await self.coordinator.async_set_temperature(self.mcu_id, float(temp))
+            if self.coordinator.is_regulated(self.mcu_id):
+                # Regelung: Wohlfühltemperatur setzen und Heizen einschalten
+                # (Bereitschaftstemperatur oder darunter = Heizen aus)
+                temp = float(temp)
+                standby = self.coordinator.get_standby_temp(self.mcu_id)
+                if temp > standby:
+                    self.coordinator.comfort_temp[self.mcu_id] = temp
+                await self.coordinator.async_set_heating(self.mcu_id, temp > standby)
+            else:
+                await self.coordinator.async_set_temperature(self.mcu_id, float(temp))
 
     async def async_set_preset_mode(self, preset_mode: str) -> None:
         mode = MODE_MANUAL if preset_mode == PRESET_MANUAL else MODE_THERMOSTAT

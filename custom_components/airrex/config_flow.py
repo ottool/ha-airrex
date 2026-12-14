@@ -16,17 +16,23 @@ from homeassistant.config_entries import (
 )
 from homeassistant.core import callback
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
+from homeassistant.helpers import selector
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api import AirrexAuthError, AirrexCloud, AirrexConnectionError, AirrexError
 from .const import (
     CONF_VERIFY_SSL_MODE,
     DOMAIN,
+    DEFAULT_EXT_HYSTERESIS,
     FUEL_RATES,
     OPT_ALLOW_REMOTE_OFF,
+    OPT_EXT_HYSTERESIS,
+    OPT_EXT_SENSOR,
     OPT_RATE_HI,
     OPT_RATE_LO,
+    OPT_TANK_CAPACITY,
     SUPPORTED_MODEL_TYPES,
+    TANK_CAPACITY,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -129,10 +135,12 @@ class AirrexOptionsFlow(OptionsFlow):
             return self.async_create_entry(data=user_input)
 
         default_lo, default_hi = FUEL_RATES["AH-500i"]
+        default_tank = TANK_CAPACITY["AH-500i"]
         coordinator = getattr(self.config_entry, "runtime_data", None)
         if coordinator is not None and coordinator.devices:
             model = next(iter(coordinator.devices.values())).model
             default_lo, default_hi = FUEL_RATES.get(model or "", (default_lo, default_hi))
+            default_tank = TANK_CAPACITY.get(model or "", default_tank)
         opts = self.config_entry.options
         schema = vol.Schema(
             {
@@ -145,6 +153,21 @@ class AirrexOptionsFlow(OptionsFlow):
                 vol.Required(
                     OPT_RATE_HI, default=opts.get(OPT_RATE_HI, default_hi)
                 ): vol.All(vol.Coerce(float), vol.Range(min=0, max=10)),
+                vol.Required(
+                    OPT_TANK_CAPACITY, default=opts.get(OPT_TANK_CAPACITY, default_tank)
+                ): vol.All(vol.Coerce(float), vol.Range(min=1, max=500)),
+                vol.Optional(
+                    OPT_EXT_SENSOR,
+                    description={"suggested_value": opts.get(OPT_EXT_SENSOR)},
+                ): selector.EntitySelector(
+                    selector.EntitySelectorConfig(
+                        domain=["sensor", "climate"],
+                    )
+                ),
+                vol.Required(
+                    OPT_EXT_HYSTERESIS,
+                    default=opts.get(OPT_EXT_HYSTERESIS, DEFAULT_EXT_HYSTERESIS),
+                ): vol.All(vol.Coerce(float), vol.Range(min=0.1, max=5)),
             }
         )
         return self.async_show_form(step_id="init", data_schema=schema)

@@ -52,7 +52,7 @@ class AirrexPresetTemp(AirrexEntity, RestoreNumber):
 
     _attr_native_min_value = MIN_TEMP
     _attr_native_max_value = MAX_TEMP
-    _attr_native_step = 1
+    _attr_native_step = 0.5
     _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
     _attr_mode = NumberMode.BOX
     _attr_entity_category = EntityCategory.CONFIG
@@ -81,9 +81,12 @@ class AirrexPresetTemp(AirrexEntity, RestoreNumber):
 
     @property
     def native_value(self) -> float:
-        return self._value
+        if self._comfort:
+            return self.coordinator.get_comfort_temp(self.mcu_id)
+        return self.coordinator.get_standby_temp(self.mcu_id)
 
     async def async_set_native_value(self, value: float) -> None:
         self._value = float(value)
         self._store()
-        self.async_write_ha_state()
+        self.coordinator.async_update_listeners()
+        await self.coordinator.async_regulate(self.mcu_id, force=True)
