@@ -1,9 +1,16 @@
 # Changelog
 
-## 0.3.1
+## 0.4.0
 
-- Refuel log: entries within 15 minutes without burner time in between are merged into one
-  refuel (e.g. 20 l + 5 l from two buttons), so combinations do not distort the measurement.
+- **Learning external thermostat:** learns per cycle how far the temperature keeps rising
+  after stopping (overshoot) and keeps falling after starting (lag), and shifts the switching
+  points accordingly. Minimum run time 10 min and minimum pause 5 min against short cycling
+  (ignored when more than 1 °C off). Diagnostic sensors: learned overshoot, learned lag,
+  heating rate (K/h), cycles per hour. Action `airrex.regelung_zuruecksetzen`.
+- **Diesel price:** action `airrex.preis_setzen` (e.g. from a Tankerkoenig sensor via
+  automation) and sensor "Dieselpreis". Refuels without their own price use it.
+- Refuel log: entries within 15 minutes are merged into one refuel (e.g. 20 l + 5 l from two
+  buttons), also while the burner runs.
 
 ## 0.3.0
 

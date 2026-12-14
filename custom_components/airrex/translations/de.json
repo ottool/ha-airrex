@@ -85,7 +85,7 @@
         },
         "preis_pro_liter": {
           "name": "Preis pro Liter",
-          "description": "Optional, für die Kostenübersicht."
+          "description": "Optional. Ohne Angabe wird der zuletzt gesetzte Dieselpreis genommen."
         },
         "voll": {
           "name": "Voll getankt",
@@ -104,6 +104,30 @@
         "liter": {
           "name": "Liter",
           "description": "Aktueller Inhalt in Litern."
+        }
+      }
+    },
+    "preis_setzen": {
+      "name": "Dieselpreis setzen",
+      "description": "Aktuellen Preis pro Liter merken. Tankvorgänge ohne eigenen Preis bekommen diesen Preis. Zum Beispiel per Automation aus einem Tankerkönig-Sensor.",
+      "fields": {
+        "geraet": {
+          "name": "Gerät",
+          "description": "Leer lassen für alle Heizungen."
+        },
+        "preis_pro_liter": {
+          "name": "Preis pro Liter",
+          "description": "Euro pro Liter."
+        }
+      }
+    },
+    "regelung_zuruecksetzen": {
+      "name": "Gelernte Regelung zurücksetzen",
+      "description": "Gelernte Werte des externen Thermostats löschen, z. B. nach Umstellen der Heizung.",
+      "fields": {
+        "geraet": {
+          "name": "Gerät",
+          "description": "Nur nötig bei mehreren Heizungen."
         }
       }
     }

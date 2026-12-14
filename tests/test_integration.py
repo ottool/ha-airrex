@@ -130,12 +130,16 @@ async def test_full_setup(hass, aioclient_mock):
         assert s.attributes["current_temperature"] == 17
         assert s.attributes["temperature"] == 19
         assert s.attributes["geraet_solltemperatur"] == 14  # Sparbetrieb ist noch an
+        # Mindestlaufzeit gegen Takten: erst bei deutlichem Überschwingen sofort aus
         hass.states.async_set("sensor.fuehler", "19.2")
+        await settle(10)
+        assert hass.states.get("climate.halle").attributes["geraet_solltemperatur"] == 14
+        hass.states.async_set("sensor.fuehler", "20.5")
         await settle(25)
         assert hass.states.get("climate.halle").attributes["geraet_solltemperatur"] == 0
         assert hass.states.get("switch.halle_heizen").state == "on"  # an, aber kein Wärmebedarf
         await hass.services.async_call("switch", "turn_off", {"entity_id": "switch.halle_sparbetrieb"}, blocking=True)
-        hass.states.async_set("sensor.fuehler", "18.0")
+        hass.states.async_set("sensor.fuehler", "17.0")  # weit unter Soll: Mindestpause egal
         await settle(25)
         assert hass.states.get("climate.halle").attributes["geraet_solltemperatur"] == 18  # 12 + 6, HI
         hass.config_entries.async_update_entry(entry, options={"allow_remote_off": False, "fuel_rate_lo": 1.05, "fuel_rate_hi": 1.42})

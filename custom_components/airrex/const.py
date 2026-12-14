@@ -136,3 +136,6 @@ EXT_ECO_OFFSET = 2
 EXT_BOOST_OFFSET = 6
 # Mindestabstand zwischen zwei Nachführungen der Gerätesolltemperatur
 EXT_MIN_INTERVAL_S = 120
+
+SERVICE_SET_PRICE = "preis_setzen"
+SERVICE_RESET_LEARNING = "regelung_zuruecksetzen"

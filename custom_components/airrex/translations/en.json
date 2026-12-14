@@ -85,7 +85,7 @@
         },
         "preis_pro_liter": {
           "name": "Price per litre",
-          "description": "Optional, for the cost overview."
+          "description": "Optional. Without it, the last set diesel price is used."
         },
         "voll": {
           "name": "Filled up",
@@ -104,6 +104,30 @@
         "liter": {
           "name": "Litres",
           "description": "Current content in litres."
+        }
+      }
+    },
+    "preis_setzen": {
+      "name": "Set diesel price",
+      "description": "Remember the current price per litre. Refuels without their own price get this price, e.g. from a Tankerkoenig sensor via automation.",
+      "fields": {
+        "geraet": {
+          "name": "Device",
+          "description": "Leave empty for all heaters."
+        },
+        "preis_pro_liter": {
+          "name": "Price per litre",
+          "description": "Euro per litre."
+        }
+      }
+    },
+    "regelung_zuruecksetzen": {
+      "name": "Reset learned control",
+      "description": "Delete the learned values of the external thermostat, e.g. after moving the heater.",
+      "fields": {
+        "geraet": {
+          "name": "Device",
+          "description": "Only needed with several heaters."
         }
       }
     }

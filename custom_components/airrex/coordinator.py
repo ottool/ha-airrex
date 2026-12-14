@@ -33,6 +33,7 @@ from .api import (
     normalize_state,
 )
 from .fuel import FuelBook
+from .learning import Learner
 from .const import (
     CMD_FAN_LEVEL,
     CMD_LOCK,
@@ -111,6 +112,7 @@ class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
         self._last_regulation: dict[str, float] = {}
         self.fuel = FuelBook(hass, entry.entry_id)
         self.unsub_external = lambda: None
+        self.learner = Learner(hass, entry.entry_id)
 
     # ------------------------------------------------------------------
     # Start / Stopp
@@ -118,6 +120,7 @@ class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
 
     async def async_setup(self) -> None:
         await self.fuel.async_load()
+        await self.learner.async_load()
         try:
             await self.cloud.login()
             devices = await self.cloud.get_devices()
@@ -172,6 +175,7 @@ class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
             await self.hass.async_add_executor_job(self.mqtt.disconnect)
             self.mqtt = None
         await self.fuel.async_save()
+        await self.learner.async_save()
         await super().async_shutdown()
 
     # ------------------------------------------------------------------
@@ -343,6 +347,8 @@ class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
         self, mcu_id: str, liters: float, price: float | None = None, full: bool = False
     ) -> None:
         capacity = self.tank_capacity(mcu_id)
+        if price is None:
+            price = self.fuel.get(mcu_id).current_price
         if full and liters <= 0:
             # Nur "Tank ist voll" melden, ohne Menge
             self.fuel.set_tank(mcu_id, capacity)
@@ -450,11 +456,13 @@ class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
                 # Sensor weg: Gerät regelt selbst auf die Wohlfühltemperatur
                 desired = int(round(comfort))
             else:
-                demand = self._demand.get(mcu_id, False)
-                if ext <= comfort - self.external_hysteresis:
-                    demand = True
-                elif ext >= comfort:
-                    demand = False
+                before = self._demand.get(mcu_id, False)
+                demand = self.learner.decide(
+                    mcu_id, before, ext, comfort, self.external_hysteresis
+                )
+                if before and not demand:
+                    self.learner.note_heating_rate(mcu_id, ext)
+                self.learner.observe(mcu_id, demand, ext)
                 self._demand[mcu_id] = demand
                 if not demand:
                     desired = standby

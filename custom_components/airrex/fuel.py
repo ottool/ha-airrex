@@ -27,8 +27,7 @@ SAVE_DELAY_S = 60
 # Längere Lücken (z. B. Neustart, Verbindung weg) nicht als Brennzeit zählen
 MAX_GAP_S = 600
 MAX_REFUELS_KEPT = 200
-# Mehrere Einträge kurz hintereinander ohne Brennzeit dazwischen (z. B. 20 l + 5 l)
-# gelten als ein Tankvorgang
+# Mehrere Einträge kurz hintereinander (z. B. 20 l + 5 l) gelten als ein Tankvorgang
 MERGE_WINDOW_S = 900
 
 
@@ -43,6 +42,9 @@ class DeviceFuel:
     ref_burn_seconds: float | None = None
     # Brennsekunden-Stand beim letzten Tankvorgang
     last_refuel_burn_seconds: float | None = None
+    # zuletzt gemeldeter Tankstellenpreis (Aktion preis_setzen), €/l
+    current_price: float | None = None
+    current_price_time: float | None = None
     last_sample: float | None = None
     last_burning: bool = False
 
@@ -53,6 +55,8 @@ class DeviceFuel:
             "refuels": self.refuels[-MAX_REFUELS_KEPT:],
             "ref_burn_seconds": self.ref_burn_seconds,
             "last_refuel_burn_seconds": self.last_refuel_burn_seconds,
+            "current_price": self.current_price,
+            "current_price_time": self.current_price_time,
         }
 
     @classmethod
@@ -63,6 +67,8 @@ class DeviceFuel:
             refuels=list(data.get("refuels", [])),
             ref_burn_seconds=data.get("ref_burn_seconds"),
             last_refuel_burn_seconds=data.get("last_refuel_burn_seconds"),
+            current_price=data.get("current_price"),
+            current_price_time=data.get("current_price_time"),
         )
 
     # --------------------------------------------------------------
@@ -165,7 +171,6 @@ class FuelBook:
         if (
             last is not None
             and now - float(last["time"]) <= MERGE_WINDOW_S
-            and dev.last_refuel_burn_seconds == dev.burn_seconds
         ):
             # Kombination (z. B. 20 l + 5 l): zum letzten Tankvorgang addieren
             old_l = float(last["liters"])
@@ -203,6 +208,12 @@ class FuelBook:
 
     def set_tank(self, mcu_id: str, liters: float) -> None:
         self.get(mcu_id).tank_liters = max(0.0, float(liters))
+        self.schedule_save()
+
+    def set_price(self, mcu_id: str, price: float) -> None:
+        dev = self.get(mcu_id)
+        dev.current_price = round(float(price), 3)
+        dev.current_price_time = time.time()
         self.schedule_save()
 
     def reset(self, mcu_id: str) -> None:
