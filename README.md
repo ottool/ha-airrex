@@ -93,8 +93,16 @@ amounts (at most 1.5 °C). A minimum run time of 10 minutes and a minimum pause 
 prevent short cycling, unless the room is more than 1 °C off. The learned values are shown as
 diagnostic sensors and can be reset with `airrex.regelung_zuruecksetzen`.
 
+### CO shutdown
+
+Pick your CO detector in the options (section Safety). When it alarms, the heater is switched
+off right away, even if remote off is otherwise blocked, heating stays locked until the alarm is
+over, and you get a notification plus the event `airrex_co_alarm` for your own automations.
+This is an extra layer only: always keep a standalone CO alarm (EN 50291) with its own siren.
+
 ### Diesel price
 
+Easiest: pick a price sensor (e.g. from the Tankerkoenig integration) in the options. Or:
 `airrex.preis_setzen` stores the current price per litre, refuels without their own price use
 it. Example automation with the core Tankerkoenig integration:
 
@@ -174,6 +182,11 @@ Die App funktioniert parallel weiter.
 - **Dieselpreis:** `airrex.preis_setzen`, z. B. per Automation aus der Tankerkönig-Integration.
   Tankvorgänge ohne Preis bekommen diesen Preis. Mehrere Tank-Einträge innerhalb von
   15 Minuten zählen als ein Tankvorgang.
+- **CO-Abschaltung:** CO-Melder in den Optionen wählen. Bei Alarm schaltet die Heizung sofort
+  aus (auch wenn Ausschalten sonst gesperrt ist) und Heizen bleibt gesperrt. Ersetzt keinen
+  eigenständigen CO-Melder mit eigener Sirene.
+- **Alles an einem Ort:** Die Optionen sind in Abschnitte gegliedert (Tank und Preis,
+  Thermostat und Lernen, Sicherheit). Dieselpreis kann direkt ein Tankerkönig-Sensor sein.
 - **Installation:** HACS > Benutzerdefinierte Repositories > `https://github.com/ottool/ha-airrex`,
   Typ Integration. Danach unter Geräte & Dienste "Airrex (REXNORDIC)" hinzufügen und mit dem
   Konto aus der App anmelden.

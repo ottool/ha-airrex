@@ -413,7 +413,7 @@ LEARN_SENSORS: tuple[AirrexBookDescription, ...] = (
         icon="mdi:currency-eur",
         native_unit_of_measurement="EUR/L",
         suggested_display_precision=3,
-        value_fn=lambda c, m: c.fuel.get(m).current_price,
+        value_fn=lambda c, m: c.current_price(m),
         attrs_fn=lambda c, m: {
             "gesetzt": None
             if c.fuel.get(m).current_price_time is None

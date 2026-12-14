@@ -24,6 +24,7 @@ from .coordinator import AirrexCoordinator
 
 PLATFORMS: list[Platform] = [
     Platform.BINARY_SENSOR,
+    Platform.BUTTON,
     Platform.CLIMATE,
     Platform.NUMBER,
     Platform.SENSOR,
@@ -140,7 +141,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: AirrexConfigEntry) -> bo
     await coordinator.async_config_entry_first_refresh()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     coordinator.unsub_external = coordinator.async_track_external()
+    coordinator.unsub_co = coordinator.async_track_co()
+    if coordinator.co_alarm_now():
+        for mcu_id in coordinator.devices:
+            hass.async_create_task(coordinator.async_co_shutdown(mcu_id, "Alarm beim Start"))
     entry.async_on_unload(lambda: coordinator.unsub_external())
+    entry.async_on_unload(lambda: coordinator.unsub_co())
     return True
 
 
@@ -153,6 +159,8 @@ async def _async_options_updated(hass: HomeAssistant, entry: AirrexConfigEntry) 
     coordinator = entry.runtime_data
     coordinator.unsub_external()
     coordinator.unsub_external = coordinator.async_track_external()
+    coordinator.unsub_co()
+    coordinator.unsub_co = coordinator.async_track_co()
     coordinator.async_update_listeners()
     for mcu_id in coordinator.devices:
         hass.async_create_task(coordinator.async_regulate(mcu_id, force=True))

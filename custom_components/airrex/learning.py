@@ -126,19 +126,24 @@ class Learner:
         target: float,
         hysteresis: float,
         now: float | None = None,
+        learning: bool = True,
+        min_on_s: float = MIN_ON_S,
+        min_off_s: float = MIN_OFF_S,
     ) -> bool:
         """Wärmebedarf mit gelernten Schaltpunkten und Taktschutz bestimmen."""
         now = time.time() if now is None else now
         dev = self.get(mcu_id)
-        on_at = min(target - 0.1, target - hysteresis + dev.start_offset)
-        off_at = target - dev.stop_offset
+        start_offset = dev.start_offset if learning else 0.0
+        stop_offset = dev.stop_offset if learning else 0.0
+        on_at = min(target - 0.1, target - hysteresis + start_offset)
+        off_at = target - stop_offset
         since = now - dev.phase_since if dev.phase else 1e9
         if demand:
-            if temp >= off_at and (since >= MIN_ON_S or temp >= target + EMERGENCY_K):
+            if temp >= off_at and (since >= min_on_s or temp >= target + EMERGENCY_K):
                 return False
             return True
         if temp <= on_at and (
-            since >= MIN_OFF_S or temp <= target - hysteresis - EMERGENCY_K
+            since >= min_off_s or temp <= target - hysteresis - EMERGENCY_K
         ):
             return True
         return False

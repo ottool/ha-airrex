@@ -51,21 +51,52 @@
   "options": {
     "step": {
       "init": {
-        "title": "Airrex options",
-        "description": "Manufacturer figures: AH-500i 1.05 / 1.42 l/h, AH-900i 1.81 / 2.3 l/h. Tank: AH-500i 45 l, AH-900i 70 l.",
-        "data": {
-          "allow_remote_off": "Allow turning off remotely",
-          "fuel_rate_lo": "Diesel consumption LO (l/h)",
-          "fuel_rate_hi": "Diesel consumption HI (l/h)",
-          "tank_capacity": "Tank size (l)",
-          "external_sensor": "External temperature sensor (optional)",
-          "external_hysteresis": "External thermostat switching gap (K)"
-        },
-        "data_description": {
-          "allow_remote_off": "The heater cannot be turned on again remotely. Without this option, turning off and the off timer are blocked in Home Assistant. Use the “Heating” switch to pause instead.",
-          "fuel_rate_lo": "Replaced by the measured consumption from the refuel log once there is enough data.",
-          "external_sensor": "With a sensor, Home Assistant controls the room by its temperature: heat demand when it is the switching gap below the comfort temperature, off when reached. If the sensor fails, the heater regulates to the comfort temperature by itself.",
-          "external_hysteresis": "Heating starts at comfort temperature minus this value."
+        "title": "Airrex settings",
+        "description": "All heater settings in one place.",
+        "sections": {
+          "verbrauch": {
+            "name": "Tank, consumption and diesel price",
+            "description": "Manufacturer figures: AH-500i 1.05 / 1.42 l/h, tank 45 l. AH-900i 1.81 / 2.3 l/h, tank 70 l.",
+            "data": {
+              "tank_capacity": "Tank size (l)",
+              "fuel_rate_lo": "Consumption LO (l/h)",
+              "fuel_rate_hi": "Consumption HI (l/h)",
+              "price_sensor": "Diesel price sensor (optional)"
+            },
+            "data_description": {
+              "fuel_rate_lo": "Replaced by the measured consumption from the refuel log once there is enough data.",
+              "price_sensor": "Any sensor with the price per litre, e.g. from the Tankerkoenig integration for your station. Refuels without their own price use its current value."
+            }
+          },
+          "thermostat": {
+            "name": "External thermostat and learning control",
+            "data": {
+              "external_sensor": "External temperature sensor (optional)",
+              "external_hysteresis": "Switching gap (K)",
+              "learning": "Learning control",
+              "min_on_minutes": "Minimum run time (minutes)",
+              "min_off_minutes": "Minimum pause (minutes)"
+            },
+            "data_description": {
+              "external_sensor": "Sensor at your workplace. Heating runs until it reaches the comfort temperature. If it fails, the heater regulates by itself.",
+              "external_hysteresis": "Heating starts at comfort temperature minus this value.",
+              "learning": "Learns overshoot and lag per heating cycle and shifts the switching points (at most 1.5 K).",
+              "min_on_minutes": "Against short cycling. Ignored when more than 1 K off."
+            }
+          },
+          "sicherheit": {
+            "name": "Safety",
+            "data": {
+              "co_sensor": "CO detector (optional)",
+              "co_threshold": "CO limit (ppm)",
+              "allow_remote_off": "Allow turning off remotely"
+            },
+            "data_description": {
+              "co_sensor": "Detector entity (binary sensor or ppm sensor). On alarm the heater is turned off immediately, even if turning off is otherwise blocked. Does not replace a standalone CO alarm with its own siren.",
+              "co_threshold": "Only for ppm sensors.",
+              "allow_remote_off": "The heater cannot be turned on again remotely. Without this option, turning off and the off timer are blocked. Use the Heating switch to pause instead."
+            }
+          }
         }
       }
     }
