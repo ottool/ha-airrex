@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.2
+
+- LO correction after ignition: observed that firmware 16 ignores LO for about 2 to 3 minutes
+  after ignition, then accepts it. The correction now retries every 60 seconds until the burner
+  speed shows LO, with a short pause between the two key presses and no double presses from
+  parallel updates.
+
 ## 0.6.1
 
 - Manual LO: firmware 16 runs HI after ignition even though LO is set. The integration now
