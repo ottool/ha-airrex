@@ -51,21 +51,52 @@
   "options": {
     "step": {
       "init": {
-        "title": "Airrex Optionen",
-        "description": "Verbrauchswerte laut Hersteller: AH-500i 1,05 / 1,42 l/h, AH-900i 1,81 / 2,3 l/h. Tank: AH-500i 45 l, AH-900i 70 l.",
-        "data": {
-          "allow_remote_off": "Ausschalten aus der Ferne erlauben",
-          "fuel_rate_lo": "Dieselverbrauch LO (l/h)",
-          "fuel_rate_hi": "Dieselverbrauch HI (l/h)",
-          "tank_capacity": "Tankgröße (l)",
-          "external_sensor": "Externer Temperaturfühler (optional)",
-          "external_hysteresis": "Schaltabstand externer Thermostat (K)"
-        },
-        "data_description": {
-          "allow_remote_off": "Aus Sicherheitsgründen lässt sich die Heizung aus der Ferne nicht wieder einschalten. Ohne diese Option sind Ausschalten und Abschalttimer in Home Assistant gesperrt. Zum Pausieren den Schalter „Heizen“ verwenden.",
-          "fuel_rate_lo": "Wird ersetzt durch den gemessenen Verbrauch aus dem Tankbuch, sobald genug Daten da sind.",
-          "external_sensor": "Mit Fühler regelt Home Assistant auf dessen Temperatur: Wärmebedarf, wenn der Fühler um den Schaltabstand unter der Wohlfühltemperatur liegt, aus bei Erreichen. Fällt der Fühler aus, regelt das Gerät selbst auf die Wohlfühltemperatur.",
-          "external_hysteresis": "Heizen startet bei Wohlfühltemperatur minus diesem Wert."
+        "title": "Airrex Einstellungen",
+        "description": "Alle Einstellungen der Heizung an einem Ort.",
+        "sections": {
+          "verbrauch": {
+            "name": "Tank, Verbrauch und Dieselpreis",
+            "description": "Herstellerangaben: AH-500i 1,05 / 1,42 l/h, Tank 45 l. AH-900i 1,81 / 2,3 l/h, Tank 70 l.",
+            "data": {
+              "tank_capacity": "Tankgröße (l)",
+              "fuel_rate_lo": "Verbrauch LO (l/h)",
+              "fuel_rate_hi": "Verbrauch HI (l/h)",
+              "price_sensor": "Dieselpreis-Sensor (optional)"
+            },
+            "data_description": {
+              "fuel_rate_lo": "Wird durch den gemessenen Verbrauch aus dem Tankbuch ersetzt, sobald genug Daten da sind.",
+              "price_sensor": "Beliebiger Sensor mit dem Preis pro Liter, z. B. von der Tankerkönig-Integration für deine Tankstelle. Jeder Tankvorgang ohne eigenen Preis bekommt den aktuellen Wert."
+            }
+          },
+          "thermostat": {
+            "name": "Externer Thermostat und lernende Regelung",
+            "data": {
+              "external_sensor": "Externer Temperaturfühler (optional)",
+              "external_hysteresis": "Schaltabstand (K)",
+              "learning": "Lernende Regelung",
+              "min_on_minutes": "Mindestlaufzeit (Minuten)",
+              "min_off_minutes": "Mindestpause (Minuten)"
+            },
+            "data_description": {
+              "external_sensor": "Fühler am Arbeitsplatz. Dann heizt die Anlage, bis dieser die Wohlfühltemperatur erreicht. Fällt er aus, regelt das Gerät selbst.",
+              "external_hysteresis": "Heizen startet bei Wohlfühltemperatur minus diesem Wert.",
+              "learning": "Lernt pro Heizzyklus Überschwingen und Nachlauf und verschiebt die Schaltpunkte (höchstens 1,5 K).",
+              "min_on_minutes": "Gegen häufiges Takten. Gilt nicht, wenn es mehr als 1 K daneben liegt."
+            }
+          },
+          "sicherheit": {
+            "name": "Sicherheit",
+            "data": {
+              "co_sensor": "CO-Melder (optional)",
+              "co_threshold": "CO-Grenzwert (ppm)",
+              "allow_remote_off": "Ausschalten aus der Ferne erlauben"
+            },
+            "data_description": {
+              "co_sensor": "Melder-Entität (Binärsensor oder ppm-Sensor). Bei Alarm wird die Heizung sofort ausgeschaltet, auch wenn Ausschalten sonst gesperrt ist. Ersetzt keinen eigenständigen CO-Melder mit eigener Sirene.",
+              "co_threshold": "Nur für ppm-Sensoren.",
+              "allow_remote_off": "Die Heizung lässt sich aus der Ferne nicht wieder einschalten. Ohne diese Option sind Ausschalten und Abschalttimer gesperrt. Zum Pausieren den Schalter „Heizen“ verwenden."
+            }
+          }
         }
       }
     }
@@ -85,7 +116,7 @@
         },
         "preis_pro_liter": {
           "name": "Preis pro Liter",
-          "description": "Optional, für die Kostenübersicht."
+          "description": "Optional. Ohne Angabe wird der zuletzt gesetzte Dieselpreis genommen."
         },
         "voll": {
           "name": "Voll getankt",
@@ -104,6 +135,30 @@
         "liter": {
           "name": "Liter",
           "description": "Aktueller Inhalt in Litern."
+        }
+      }
+    },
+    "preis_setzen": {
+      "name": "Dieselpreis setzen",
+      "description": "Aktuellen Preis pro Liter merken. Tankvorgänge ohne eigenen Preis bekommen diesen Preis. Zum Beispiel per Automation aus einem Tankerkönig-Sensor.",
+      "fields": {
+        "geraet": {
+          "name": "Gerät",
+          "description": "Leer lassen für alle Heizungen."
+        },
+        "preis_pro_liter": {
+          "name": "Preis pro Liter",
+          "description": "Euro pro Liter."
+        }
+      }
+    },
+    "regelung_zuruecksetzen": {
+      "name": "Gelernte Regelung zurücksetzen",
+      "description": "Gelernte Werte des externen Thermostats löschen, z. B. nach Umstellen der Heizung.",
+      "fields": {
+        "geraet": {
+          "name": "Gerät",
+          "description": "Nur nötig bei mehreren Heizungen."
         }
       }
     }

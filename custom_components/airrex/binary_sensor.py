@@ -61,6 +61,7 @@ async def async_setup_entry(
     ]
     entities += [AirrexCloudConnected(coordinator, dev) for dev in coordinator.devices.values()]
     entities += [AirrexRemoteStartPossible(coordinator, dev) for dev in coordinator.devices.values()]
+    entities.extend(AirrexCoBinary(coordinator, dev) for dev in coordinator.devices.values())
     async_add_entities(entities)
 
 
@@ -109,3 +110,26 @@ class AirrexRemoteStartPossible(AirrexEntity, BinarySensorEntity):
     def is_on(self) -> bool | None:
         st = self.state_obj
         return None if st is None or st.power is None else st.power
+
+
+class AirrexCoBinary(AirrexEntity, BinarySensorEntity):
+    """CO-Alarm vom eingestellten Melder (schaltet die Heizung ab)."""
+
+    _attr_name = "CO-Alarm"
+    _attr_icon = "mdi:molecule-co"
+    _attr_device_class = BinarySensorDeviceClass.CO
+
+    def __init__(self, coordinator, device) -> None:
+        super().__init__(coordinator, device, "co_alarm")
+
+    @property
+    def available(self) -> bool:
+        return bool(self.coordinator.co_sensor)
+
+    @property
+    def is_on(self) -> bool:
+        return self.coordinator.co_alarm_now()
+
+    @property
+    def extra_state_attributes(self):
+        return {"melder": self.coordinator.co_sensor}

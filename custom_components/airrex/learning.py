@@ -1,0 +1,213 @@
+"""Lernende Regelung für den externen Thermostat.
+
+Ähnlich wie die zeitbasierte Kalibrierung von Better Thermostat, aber einfach und
+nachvollziehbar (kein neuronales Netz): Pro Heizzyklus wird gemessen,
+
+- wie weit die Temperatur nach dem Abschalten noch steigt (Überschwingen),
+- wie weit sie nach dem Einschalten noch fällt, bis die Wärme ankommt (Nachlauf),
+- wie schnell der Raum aufheizt (K/h).
+
+Daraus werden die Schaltpunkte verschoben: früher aus, wenn es nachheizt, früher an,
+wenn es nachfällt. Dazu kommen Mindestlauf- und Mindestpausenzeiten gegen häufiges
+Takten. Werte werden als gleitender Mittelwert gelernt und gespeichert.
+"""
+
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass, field
+from typing import Any
+
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.storage import Store
+
+from .const import DOMAIN
+
+STORAGE_VERSION = 1
+ALPHA = 0.3  # Gewicht eines neuen Zyklus
+OBSERVE_MAX_S = 45 * 60  # so lange nach dem Schalten beobachten
+MAX_OVERSHOOT = 1.5
+MAX_UNDERSHOOT = 1.5
+MIN_ON_S = 10 * 60
+MIN_OFF_S = 5 * 60
+# Notbremse: Mindestzeiten ignorieren, wenn so weit daneben
+EMERGENCY_K = 1.0
+
+
+@dataclass
+class DeviceLearn:
+    overshoot: float | None = None
+    undershoot: float | None = None
+    rate_kph: float | None = None
+    cycles: int = 0
+    starts: list[float] = field(default_factory=list)
+    # laufende Beobachtung (nicht gespeichert)
+    phase: str | None = None  # "on" oder "off"
+    phase_since: float = 0.0
+    switch_temp: float | None = None
+    extreme: float | None = None
+    observing: bool = False
+    on_min_time: float | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "overshoot": self.overshoot,
+            "undershoot": self.undershoot,
+            "rate_kph": self.rate_kph,
+            "cycles": self.cycles,
+            "starts": self.starts[-50:],
+        }
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> DeviceLearn:
+        return cls(
+            overshoot=d.get("overshoot"),
+            undershoot=d.get("undershoot"),
+            rate_kph=d.get("rate_kph"),
+            cycles=int(d.get("cycles", 0)),
+            starts=list(d.get("starts", [])),
+        )
+
+    @property
+    def stop_offset(self) -> float:
+        """So viel vor der Wohlfühltemperatur abschalten."""
+        return min(MAX_OVERSHOOT, max(0.0, self.overshoot or 0.0))
+
+    @property
+    def start_offset(self) -> float:
+        """So viel früher einschalten."""
+        return min(MAX_UNDERSHOOT, max(0.0, self.undershoot or 0.0))
+
+    def cycles_per_hour(self, now: float | None = None) -> float:
+        now = time.time() if now is None else now
+        recent = [t for t in self.starts if now - t <= 7200]
+        return round(len(recent) / 2, 1)
+
+
+def _ema(old: float | None, new: float) -> float:
+    return new if old is None else old + ALPHA * (new - old)
+
+
+class Learner:
+    def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
+        self._store: Store[dict[str, Any]] = Store(
+            hass, STORAGE_VERSION, f"{DOMAIN}.{entry_id}.regelung"
+        )
+        self.devices: dict[str, DeviceLearn] = {}
+
+    async def async_load(self) -> None:
+        data = await self._store.async_load() or {}
+        for k, v in (data.get("devices") or {}).items():
+            self.devices[k] = DeviceLearn.from_dict(v)
+
+    def get(self, mcu_id: str) -> DeviceLearn:
+        return self.devices.setdefault(mcu_id, DeviceLearn())
+
+    def _data(self) -> dict[str, Any]:
+        return {"devices": {k: v.as_dict() for k, v in self.devices.items()}}
+
+    def _save(self) -> None:
+        self._store.async_delay_save(self._data, 30)
+
+    async def async_save(self) -> None:
+        await self._store.async_save(self._data())
+
+    def reset(self, mcu_id: str) -> None:
+        self.devices[mcu_id] = DeviceLearn()
+        self._save()
+
+    # ------------------------------------------------------------------
+
+    def decide(
+        self,
+        mcu_id: str,
+        demand: bool,
+        temp: float,
+        target: float,
+        hysteresis: float,
+        now: float | None = None,
+        learning: bool = True,
+        min_on_s: float = MIN_ON_S,
+        min_off_s: float = MIN_OFF_S,
+    ) -> bool:
+        """Wärmebedarf mit gelernten Schaltpunkten und Taktschutz bestimmen."""
+        now = time.time() if now is None else now
+        dev = self.get(mcu_id)
+        start_offset = dev.start_offset if learning else 0.0
+        stop_offset = dev.stop_offset if learning else 0.0
+        on_at = min(target - 0.1, target - hysteresis + start_offset)
+        off_at = target - stop_offset
+        since = now - dev.phase_since if dev.phase else 1e9
+        if demand:
+            if temp >= off_at and (since >= min_on_s or temp >= target + EMERGENCY_K):
+                return False
+            return True
+        if temp <= on_at and (
+            since >= min_off_s or temp <= target - hysteresis - EMERGENCY_K
+        ):
+            return True
+        return False
+
+    def observe(self, mcu_id: str, demand: bool, temp: float, now: float | None = None) -> None:
+        """Bei jedem Messwert aufrufen. Erkennt Schaltvorgänge und lernt daraus."""
+        now = time.time() if now is None else now
+        dev = self.get(mcu_id)
+        phase = "on" if demand else "off"
+        if dev.phase != phase:
+            self._finish(dev, now, temp)
+            if phase == "on" and dev.phase is not None:
+                dev.starts.append(now)
+                dev.cycles += 1
+            dev.phase = phase
+            dev.phase_since = now
+            dev.switch_temp = temp
+            dev.extreme = temp
+            dev.on_min_time = now
+            dev.observing = True
+            self._save()
+            return
+        if not dev.observing or dev.switch_temp is None or dev.extreme is None:
+            return
+        if now - dev.phase_since > OBSERVE_MAX_S:
+            self._finish(dev, now, temp)
+            return
+        if phase == "off":
+            # Überschwingen: Maximum nach dem Abschalten, Ende wenn es wieder fällt
+            if temp > dev.extreme:
+                dev.extreme = temp
+            elif temp <= dev.extreme - 0.3:
+                self._finish(dev, now, temp)
+        else:
+            # Nachlauf: Minimum nach dem Einschalten, Ende wenn es wieder steigt
+            if temp < dev.extreme:
+                dev.extreme = temp
+                dev.on_min_time = now
+            elif temp >= dev.extreme + 0.3:
+                self._finish(dev, now, temp)
+
+    def _finish(self, dev: DeviceLearn, now: float, temp: float) -> None:
+        if not dev.observing or dev.switch_temp is None or dev.extreme is None:
+            dev.observing = False
+            return
+        if dev.phase == "off":
+            dev.overshoot = round(_ema(dev.overshoot, max(0.0, dev.extreme - dev.switch_temp)), 2)
+        elif dev.phase == "on":
+            dev.undershoot = round(
+                _ema(dev.undershoot, max(0.0, dev.switch_temp - dev.extreme)), 2
+            )
+        dev.observing = False
+        self._save()
+
+    def note_heating_rate(self, mcu_id: str, temp: float, now: float | None = None) -> None:
+        """Aufheizrate am Ende einer Heizphase (vom Minimum bis jetzt)."""
+        now = time.time() if now is None else now
+        dev = self.get(mcu_id)
+        if dev.phase != "on" or dev.on_min_time is None or dev.extreme is None:
+            return
+        hours = (now - dev.on_min_time) / 3600
+        if hours < 0.1:
+            return
+        rate = (temp - dev.extreme) / hours
+        if rate > 0:
+            dev.rate_kph = round(_ema(dev.rate_kph, rate), 2)
+            self._save()

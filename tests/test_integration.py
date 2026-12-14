@@ -130,14 +130,38 @@ async def test_full_setup(hass, aioclient_mock):
         assert s.attributes["current_temperature"] == 17
         assert s.attributes["temperature"] == 19
         assert s.attributes["geraet_solltemperatur"] == 14  # Sparbetrieb ist noch an
+        # Mindestlaufzeit gegen Takten: erst bei deutlichem Überschwingen sofort aus
         hass.states.async_set("sensor.fuehler", "19.2")
+        await settle(10)
+        assert hass.states.get("climate.halle").attributes["geraet_solltemperatur"] == 14
+        hass.states.async_set("sensor.fuehler", "20.5")
         await settle(25)
         assert hass.states.get("climate.halle").attributes["geraet_solltemperatur"] == 0
         assert hass.states.get("switch.halle_heizen").state == "on"  # an, aber kein Wärmebedarf
         await hass.services.async_call("switch", "turn_off", {"entity_id": "switch.halle_sparbetrieb"}, blocking=True)
-        hass.states.async_set("sensor.fuehler", "18.0")
+        hass.states.async_set("sensor.fuehler", "17.0")  # weit unter Soll: Mindestpause egal
         await settle(25)
         assert hass.states.get("climate.halle").attributes["geraet_solltemperatur"] == 18  # 12 + 6, HI
+        hass.config_entries.async_update_entry(entry, options={"allow_remote_off": False, "fuel_rate_lo": 1.05, "fuel_rate_hi": 1.42})
+        await settle(5)
+
+        # CO-Alarm schaltet aus, auch wenn Ausschalten gesperrt ist
+        hass.states.async_set("binary_sensor.co", "off")
+        hass.config_entries.async_update_entry(entry, options={"allow_remote_off": False, "fuel_rate_lo": 1.05, "fuel_rate_hi": 1.42, "co_sensor": "binary_sensor.co"})
+        await settle(5)
+        assert hass.states.get("binary_sensor.halle_co_alarm").state == "off"
+        hass.states.async_set("binary_sensor.co", "on")
+        await settle(30)
+        assert hass.states.get("climate.halle").state == "off"
+        assert hass.states.get("binary_sensor.halle_co_alarm").state == "on"
+        from homeassistant.components import persistent_notification as pn
+        assert any("co" in k for k in pn._async_get_or_create_notifications(hass))
+        # wieder einschalten am Gerät (Taster), CO weg
+        hass.states.async_set("binary_sensor.co", "off")
+        await hass.async_add_executor_job(lambda: publish.single("test/MCU123/button", "1", hostname="127.0.0.1", port=11883))
+        await settle()
+        await entry.runtime_data.async_refresh()
+        await settle()
         hass.config_entries.async_update_entry(entry, options={"allow_remote_off": False, "fuel_rate_lo": 1.05, "fuel_rate_hi": 1.42})
         await settle(5)
 
@@ -170,3 +194,17 @@ async def test_full_setup(hass, aioclient_mock):
         print(sorted(x.entity_id for x in hass.states.async_all() if "halle" in x.entity_id))
         assert await hass.config_entries.async_unload(entry.entry_id)
         await hass.async_block_till_done()
+
+
+async def test_options_flow_sections(hass, aioclient_mock):
+    entry = MockConfigEntry(domain=DOMAIN, unique_id="z@b.c", data={CONF_EMAIL: "z@b.c", CONF_PASSWORD: "x"})
+    entry.add_to_hass(hass)
+    r = await hass.config_entries.options.async_init(entry.entry_id)
+    assert r["type"] is FlowResultType.FORM
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {
+        "verbrauch": {"tank_capacity": 45, "fuel_rate_lo": 1.05, "fuel_rate_hi": 1.42},
+        "thermostat": {"external_hysteresis": 0.5, "learning": True, "min_on_minutes": 10, "min_off_minutes": 5},
+        "sicherheit": {"co_threshold": 50, "allow_remote_off": False},
+    })
+    assert r["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options["tank_capacity"] == 45 and entry.options["min_on_minutes"] == 10

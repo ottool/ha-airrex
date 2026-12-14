@@ -136,3 +136,21 @@ EXT_ECO_OFFSET = 2
 EXT_BOOST_OFFSET = 6
 # Mindestabstand zwischen zwei Nachführungen der Gerätesolltemperatur
 EXT_MIN_INTERVAL_S = 120
+
+SERVICE_SET_PRICE = "preis_setzen"
+SERVICE_RESET_LEARNING = "regelung_zuruecksetzen"
+
+# Lernende Regelung
+OPT_LEARNING = "learning"
+OPT_MIN_ON = "min_on_minutes"
+OPT_MIN_OFF = "min_off_minutes"
+DEFAULT_MIN_ON = 10
+DEFAULT_MIN_OFF = 5
+
+# CO-Abschaltung
+OPT_CO_SENSOR = "co_sensor"
+OPT_CO_THRESHOLD = "co_threshold"
+DEFAULT_CO_THRESHOLD = 50  # ppm
+
+# Dieselpreis aus einem beliebigen Sensor (z. B. Tankerkönig)
+OPT_PRICE_SENSOR = "price_sensor"

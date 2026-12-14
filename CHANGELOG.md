@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.4.0
+
+- **Learning external thermostat:** learns per cycle how far the temperature keeps rising
+  after stopping (overshoot) and keeps falling after starting (lag), and shifts the switching
+  points accordingly. Minimum run time 10 min and minimum pause 5 min against short cycling
+  (ignored when more than 1 °C off). Diagnostic sensors: learned overshoot, learned lag,
+  heating rate (K/h), cycles per hour. Action `airrex.regelung_zuruecksetzen`.
+- **CO shutdown:** choose a CO detector (binary sensor or ppm sensor with limit) in the
+  options. On alarm the heater is switched off immediately (even if remote off is blocked),
+  heating is locked, a notification and the event `airrex_co_alarm` are created. New binary
+  sensor "CO-Alarm".
+- **Options in sections:** tank/consumption/price, external thermostat/learning, safety.
+  Learning on/off, minimum run time and pause are adjustable. Button "Regelung neu lernen".
+- **Diesel price sensor:** pick any price sensor (e.g. Tankerkoenig) in the options.
+- **Diesel price:** action `airrex.preis_setzen` (e.g. from a Tankerkoenig sensor via
+  automation) and sensor "Dieselpreis". Refuels without their own price use it.
+- Refuel log: entries within 15 minutes are merged into one refuel (e.g. 20 l + 5 l from two
+  buttons), also while the burner runs.
+
 ## 0.3.0
 
 - **Refuel log:** new actions `airrex.tanken` (litres, default 20, optional price per litre,

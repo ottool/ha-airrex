@@ -183,6 +183,7 @@ async def async_setup_entry(
         entities.append(AirrexFuelRateSensor(coordinator, dev))
         entities.append(AirrexFuelTotalSensor(coordinator, dev))
         entities.extend(AirrexBookSensor(coordinator, dev, desc) for desc in BOOK_SENSORS)
+        entities.extend(AirrexBookSensor(coordinator, dev, desc) for desc in LEARN_SENSORS)
     async_add_entities(entities)
 
 
@@ -401,6 +402,63 @@ BOOK_SENSORS: tuple[AirrexBookDescription, ...] = (
             "liter_messung": round(c.fuel.get(m).measured_liters, 2),
             "herstellerangabe_lo_hi": list(c.fuel_rates(m)),
         },
+    ),
+)
+
+
+LEARN_SENSORS: tuple[AirrexBookDescription, ...] = (
+    AirrexBookDescription(
+        key="diesel_price",
+        name="Dieselpreis",
+        icon="mdi:currency-eur",
+        native_unit_of_measurement="EUR/L",
+        suggested_display_precision=3,
+        value_fn=lambda c, m: c.current_price(m),
+        attrs_fn=lambda c, m: {
+            "gesetzt": None
+            if c.fuel.get(m).current_price_time is None
+            else datetime.fromtimestamp(c.fuel.get(m).current_price_time, timezone.utc).isoformat()
+        },
+    ),
+    AirrexBookDescription(
+        key="learn_overshoot",
+        name="Gelernt Überschwingen",
+        icon="mdi:chart-bell-curve",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        native_unit_of_measurement=UnitOfTemperature.KELVIN,
+        suggested_display_precision=2,
+        value_fn=lambda c, m: c.learner.get(m).overshoot,
+        attrs_fn=lambda c, m: {
+            "schaltet_aus_vor_ziel_k": c.learner.get(m).stop_offset,
+            "zyklen": c.learner.get(m).cycles,
+        },
+    ),
+    AirrexBookDescription(
+        key="learn_undershoot",
+        name="Gelernt Nachlauf beim Start",
+        icon="mdi:chart-bell-curve-cumulative",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        native_unit_of_measurement=UnitOfTemperature.KELVIN,
+        suggested_display_precision=2,
+        value_fn=lambda c, m: c.learner.get(m).undershoot,
+        attrs_fn=lambda c, m: {"schaltet_frueher_ein_k": c.learner.get(m).start_offset},
+    ),
+    AirrexBookDescription(
+        key="learn_rate",
+        name="Aufheizrate",
+        icon="mdi:thermometer-chevron-up",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        native_unit_of_measurement="K/h",
+        suggested_display_precision=1,
+        value_fn=lambda c, m: c.learner.get(m).rate_kph,
+    ),
+    AirrexBookDescription(
+        key="learn_cycles",
+        name="Takte pro Stunde",
+        icon="mdi:sine-wave",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda c, m: c.learner.get(m).cycles_per_hour(),
     ),
 )
 

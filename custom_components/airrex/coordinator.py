@@ -33,6 +33,7 @@ from .api import (
     normalize_state,
 )
 from .fuel import FuelBook
+from .learning import Learner
 from .const import (
     CMD_FAN_LEVEL,
     CMD_LOCK,
@@ -49,8 +50,17 @@ from .const import (
     EXT_BOOST_OFFSET,
     EXT_ECO_OFFSET,
     EXT_MIN_INTERVAL_S,
+    DEFAULT_CO_THRESHOLD,
+    DEFAULT_MIN_OFF,
+    DEFAULT_MIN_ON,
+    OPT_CO_SENSOR,
+    OPT_CO_THRESHOLD,
     OPT_EXT_HYSTERESIS,
     OPT_EXT_SENSOR,
+    OPT_LEARNING,
+    OPT_MIN_OFF,
+    OPT_MIN_ON,
+    OPT_PRICE_SENSOR,
     OPT_TANK_CAPACITY,
     TANK_CAPACITY,
     FUEL_RATES,
@@ -111,6 +121,8 @@ class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
         self._last_regulation: dict[str, float] = {}
         self.fuel = FuelBook(hass, entry.entry_id)
         self.unsub_external = lambda: None
+        self.unsub_co = lambda: None
+        self.learner = Learner(hass, entry.entry_id)
 
     # ------------------------------------------------------------------
     # Start / Stopp
@@ -118,6 +130,7 @@ class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
 
     async def async_setup(self) -> None:
         await self.fuel.async_load()
+        await self.learner.async_load()
         try:
             await self.cloud.login()
             devices = await self.cloud.get_devices()
@@ -172,6 +185,7 @@ class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
             await self.hass.async_add_executor_job(self.mqtt.disconnect)
             self.mqtt = None
         await self.fuel.async_save()
+        await self.learner.async_save()
         await super().async_shutdown()
 
     # ------------------------------------------------------------------
@@ -343,6 +357,10 @@ class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
         self, mcu_id: str, liters: float, price: float | None = None, full: bool = False
     ) -> None:
         capacity = self.tank_capacity(mcu_id)
+        if price is None:
+            price = self.price_from_sensor()
+        if price is None:
+            price = self.fuel.get(mcu_id).current_price
         if full and liters <= 0:
             # Nur "Tank ist voll" melden, ohne Menge
             self.fuel.set_tank(mcu_id, capacity)
@@ -356,6 +374,86 @@ class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
                 tank_estimate=self.tank_estimate_from_level(mcu_id),
             )
         self.async_update_listeners()
+
+    def price_from_sensor(self) -> float | None:
+        entity_id = self.entry.options.get(OPT_PRICE_SENSOR)
+        if not entity_id:
+            return None
+        state = self.hass.states.get(entity_id)
+        try:
+            return round(float(state.state), 3) if state else None
+        except ValueError:
+            return None
+
+    def current_price(self, mcu_id: str) -> float | None:
+        price = self.price_from_sensor()
+        return price if price is not None else self.fuel.get(mcu_id).current_price
+
+    # ------------------------------------------------------------------
+    # CO-Abschaltung
+    # ------------------------------------------------------------------
+
+    @property
+    def co_sensor(self) -> str | None:
+        return self.entry.options.get(OPT_CO_SENSOR) or None
+
+    def co_alarm_now(self) -> bool:
+        """Meldet der CO-Melder gerade Alarm?"""
+        entity_id = self.co_sensor
+        if not entity_id:
+            return False
+        state = self.hass.states.get(entity_id)
+        if state is None:
+            return False
+        if entity_id.startswith("binary_sensor."):
+            return state.state == "on"
+        try:
+            ppm = float(state.state)
+        except ValueError:
+            return False
+        return ppm >= float(self.entry.options.get(OPT_CO_THRESHOLD, DEFAULT_CO_THRESHOLD))
+
+    async def async_co_shutdown(self, mcu_id: str, reason: str) -> None:
+        """Heizung wegen CO sofort ausschalten. Gilt auch, wenn Ausschalten gesperrt ist."""
+        name = self.devices[mcu_id].name
+        self.heating_on[mcu_id] = False
+        persistent_notification.async_create(
+            self.hass,
+            f"**CO-Alarm:** {reason}. **{name}** wird ausgeschaltet. Halle sofort lüften und "
+            "verlassen. Bei Beschwerden 112 rufen. Die Heizung lässt sich erst wieder am "
+            "Gerät einschalten.",
+            title="Airrex: CO-Alarm",
+            notification_id=f"{DOMAIN}_{mcu_id}_co",
+        )
+        self.hass.bus.async_fire(f"{DOMAIN}_co_alarm", {"device": name, "mcu_id": mcu_id, "reason": reason})
+        _LOGGER.warning("CO-Alarm (%s): schalte %s aus", reason, name)
+        st = self.states.get(mcu_id)
+        if st is not None and st.power is False:
+            return
+        for attempt in range(5):
+            try:
+                await self.async_send(mcu_id, CMD_POWER, 0)
+            except HomeAssistantError as err:
+                _LOGGER.error("CO-Abschaltung Versuch %s fehlgeschlagen: %s", attempt + 1, err)
+            if await self._async_wait_for(mcu_id, lambda st: st.power is False, 10):
+                return
+        _LOGGER.error("CO-Abschaltung von %s nicht bestätigt", name)
+
+    @callback
+    def async_track_co(self):
+        if not self.co_sensor:
+            return lambda: None
+
+        @callback
+        def _changed(event: Event) -> None:
+            self.async_update_listeners()
+            if self.co_alarm_now():
+                state = event.data.get("new_state")
+                reason = f"{self.co_sensor} = {state.state if state else '?'}"
+                for mcu_id in self.devices:
+                    self.hass.async_create_task(self.async_co_shutdown(mcu_id, reason))
+
+        return async_track_state_change_event(self.hass, [self.co_sensor], _changed)
 
     def get_comfort_temp(self, mcu_id: str) -> float:
         return self.comfort_temp.get(mcu_id, DEFAULT_COMFORT_TEMP)
@@ -377,6 +475,8 @@ class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
         return st.config_temp > self.get_standby_temp(mcu_id)
 
     async def async_set_heating(self, mcu_id: str, enabled: bool) -> None:
+        if enabled and self.co_alarm_now():
+            raise HomeAssistantError("CO-Alarm aktiv: Heizen ist gesperrt, bis der Melder entwarnt.")
         st = self.states.get(mcu_id)
         if st is None or not st.power:
             raise HomeAssistantError(
@@ -441,7 +541,7 @@ class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
         comfort = self.get_comfort_temp(mcu_id)
         eco = self.eco.get(mcu_id, False)
         room = st.current_temp
-        if not self.heating_on.get(mcu_id, False):
+        if not self.heating_on.get(mcu_id, False) or self.co_alarm_now():
             self._demand[mcu_id] = False
             desired = standby
         elif self.external_sensor:
@@ -450,11 +550,21 @@ class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
                 # Sensor weg: Gerät regelt selbst auf die Wohlfühltemperatur
                 desired = int(round(comfort))
             else:
-                demand = self._demand.get(mcu_id, False)
-                if ext <= comfort - self.external_hysteresis:
-                    demand = True
-                elif ext >= comfort:
-                    demand = False
+                before = self._demand.get(mcu_id, False)
+                opts = self.entry.options
+                demand = self.learner.decide(
+                    mcu_id,
+                    before,
+                    ext,
+                    comfort,
+                    self.external_hysteresis,
+                    learning=bool(opts.get(OPT_LEARNING, True)),
+                    min_on_s=float(opts.get(OPT_MIN_ON, DEFAULT_MIN_ON)) * 60,
+                    min_off_s=float(opts.get(OPT_MIN_OFF, DEFAULT_MIN_OFF)) * 60,
+                )
+                if before and not demand:
+                    self.learner.note_heating_rate(mcu_id, ext)
+                self.learner.observe(mcu_id, demand, ext)
                 self._demand[mcu_id] = demand
                 if not demand:
                     desired = standby

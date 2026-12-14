@@ -15,6 +15,7 @@ from homeassistant.config_entries import (
     OptionsFlow,
 )
 from homeassistant.core import callback
+from homeassistant.data_entry_flow import section
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.helpers import selector
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -23,7 +24,16 @@ from .api import AirrexAuthError, AirrexCloud, AirrexConnectionError, AirrexErro
 from .const import (
     CONF_VERIFY_SSL_MODE,
     DOMAIN,
+    DEFAULT_CO_THRESHOLD,
     DEFAULT_EXT_HYSTERESIS,
+    DEFAULT_MIN_OFF,
+    DEFAULT_MIN_ON,
+    OPT_CO_SENSOR,
+    OPT_CO_THRESHOLD,
+    OPT_LEARNING,
+    OPT_MIN_OFF,
+    OPT_MIN_ON,
+    OPT_PRICE_SENSOR,
     FUEL_RATES,
     OPT_ALLOW_REMOTE_OFF,
     OPT_EXT_HYSTERESIS,
@@ -127,12 +137,22 @@ class AirrexConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
 
+SECTIONS = ("verbrauch", "thermostat", "sicherheit")
+
+
 class AirrexOptionsFlow(OptionsFlow):
-    """Optionen: Ausschalten aus der Ferne, Verbrauchswerte."""
+    """Alle Einstellungen an einem Ort, in Abschnitte gegliedert."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is not None:
-            return self.async_create_entry(data=user_input)
+            # Abschnitte flach speichern
+            data: dict[str, Any] = {}
+            for key, value in user_input.items():
+                if key in SECTIONS and isinstance(value, dict):
+                    data.update(value)
+                else:
+                    data[key] = value
+            return self.async_create_entry(data=data)
 
         default_lo, default_hi = FUEL_RATES["AH-500i"]
         default_tank = TANK_CAPACITY["AH-500i"]
@@ -141,33 +161,62 @@ class AirrexOptionsFlow(OptionsFlow):
             model = next(iter(coordinator.devices.values())).model
             default_lo, default_hi = FUEL_RATES.get(model or "", (default_lo, default_hi))
             default_tank = TANK_CAPACITY.get(model or "", default_tank)
-        opts = self.config_entry.options
+        o = self.config_entry.options
+
+        def entity(key: str, domains: list[str], device_class: list[str] | None = None):
+            cfg: dict[str, Any] = {"domain": domains}
+            if device_class:
+                cfg["device_class"] = device_class
+            return (
+                vol.Optional(key, description={"suggested_value": o.get(key)}),
+                selector.EntitySelector(selector.EntitySelectorConfig(**cfg)),
+            )
+
+        verbrauch = vol.Schema(
+            {
+                vol.Required(OPT_TANK_CAPACITY, default=o.get(OPT_TANK_CAPACITY, default_tank)): vol.All(
+                    vol.Coerce(float), vol.Range(min=1, max=500)
+                ),
+                vol.Required(OPT_RATE_LO, default=o.get(OPT_RATE_LO, default_lo)): vol.All(
+                    vol.Coerce(float), vol.Range(min=0, max=10)
+                ),
+                vol.Required(OPT_RATE_HI, default=o.get(OPT_RATE_HI, default_hi)): vol.All(
+                    vol.Coerce(float), vol.Range(min=0, max=10)
+                ),
+                **dict([entity(OPT_PRICE_SENSOR, ["sensor"])]),
+            }
+        )
+        thermostat = vol.Schema(
+            {
+                **dict([entity(OPT_EXT_SENSOR, ["sensor", "climate"])]),
+                vol.Required(
+                    OPT_EXT_HYSTERESIS, default=o.get(OPT_EXT_HYSTERESIS, DEFAULT_EXT_HYSTERESIS)
+                ): vol.All(vol.Coerce(float), vol.Range(min=0.1, max=5)),
+                vol.Required(OPT_LEARNING, default=o.get(OPT_LEARNING, True)): bool,
+                vol.Required(OPT_MIN_ON, default=o.get(OPT_MIN_ON, DEFAULT_MIN_ON)): vol.All(
+                    vol.Coerce(int), vol.Range(min=0, max=120)
+                ),
+                vol.Required(OPT_MIN_OFF, default=o.get(OPT_MIN_OFF, DEFAULT_MIN_OFF)): vol.All(
+                    vol.Coerce(int), vol.Range(min=0, max=120)
+                ),
+            }
+        )
+        sicherheit = vol.Schema(
+            {
+                **dict([entity(OPT_CO_SENSOR, ["binary_sensor", "sensor"])]),
+                vol.Required(
+                    OPT_CO_THRESHOLD, default=o.get(OPT_CO_THRESHOLD, DEFAULT_CO_THRESHOLD)
+                ): vol.All(vol.Coerce(int), vol.Range(min=10, max=1000)),
+                vol.Required(
+                    OPT_ALLOW_REMOTE_OFF, default=o.get(OPT_ALLOW_REMOTE_OFF, False)
+                ): bool,
+            }
+        )
         schema = vol.Schema(
             {
-                vol.Required(
-                    OPT_ALLOW_REMOTE_OFF, default=opts.get(OPT_ALLOW_REMOTE_OFF, False)
-                ): bool,
-                vol.Required(
-                    OPT_RATE_LO, default=opts.get(OPT_RATE_LO, default_lo)
-                ): vol.All(vol.Coerce(float), vol.Range(min=0, max=10)),
-                vol.Required(
-                    OPT_RATE_HI, default=opts.get(OPT_RATE_HI, default_hi)
-                ): vol.All(vol.Coerce(float), vol.Range(min=0, max=10)),
-                vol.Required(
-                    OPT_TANK_CAPACITY, default=opts.get(OPT_TANK_CAPACITY, default_tank)
-                ): vol.All(vol.Coerce(float), vol.Range(min=1, max=500)),
-                vol.Optional(
-                    OPT_EXT_SENSOR,
-                    description={"suggested_value": opts.get(OPT_EXT_SENSOR)},
-                ): selector.EntitySelector(
-                    selector.EntitySelectorConfig(
-                        domain=["sensor", "climate"],
-                    )
-                ),
-                vol.Required(
-                    OPT_EXT_HYSTERESIS,
-                    default=opts.get(OPT_EXT_HYSTERESIS, DEFAULT_EXT_HYSTERESIS),
-                ): vol.All(vol.Coerce(float), vol.Range(min=0.1, max=5)),
+                vol.Required("verbrauch"): section(verbrauch, {"collapsed": False}),
+                vol.Required("thermostat"): section(thermostat, {"collapsed": False}),
+                vol.Required("sicherheit"): section(sicherheit, {"collapsed": False}),
             }
         )
         return self.async_show_form(step_id="init", data_schema=schema)

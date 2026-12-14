@@ -12,11 +12,19 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.typing import ConfigType
 
-from .const import DEFAULT_REFUEL_LITERS, DOMAIN, SERVICE_REFUEL, SERVICE_SET_TANK
+from .const import (
+    DEFAULT_REFUEL_LITERS,
+    DOMAIN,
+    SERVICE_REFUEL,
+    SERVICE_RESET_LEARNING,
+    SERVICE_SET_PRICE,
+    SERVICE_SET_TANK,
+)
 from .coordinator import AirrexCoordinator
 
 PLATFORMS: list[Platform] = [
     Platform.BINARY_SENSOR,
+    Platform.BUTTON,
     Platform.CLIMATE,
     Platform.NUMBER,
     Platform.SENSOR,
@@ -46,6 +54,14 @@ SET_TANK_SCHEMA = vol.Schema(
         vol.Required(ATTR_LITERS): vol.All(vol.Coerce(float), vol.Range(min=0, max=200)),
     }
 )
+
+SET_PRICE_SCHEMA = vol.Schema(
+    {
+        vol.Optional(ATTR_DEVICE): cv.string,
+        vol.Required(ATTR_PRICE): vol.All(vol.Coerce(float), vol.Range(min=0, max=20)),
+    }
+)
+DEVICE_SCHEMA = vol.Schema({vol.Optional(ATTR_DEVICE): cv.string})
 
 type AirrexConfigEntry = ConfigEntry[AirrexCoordinator]
 
@@ -89,6 +105,28 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         coordinator.fuel.set_tank(mcu_id, call.data[ATTR_LITERS])
         coordinator.async_update_listeners()
 
+    async def _set_price(call: ServiceCall) -> None:
+        if not call.data.get(ATTR_DEVICE):
+            # ohne Gerät: für alle Heizungen setzen
+            for entry in hass.config_entries.async_entries(DOMAIN):
+                if entry.state is ConfigEntryState.LOADED:
+                    for mcu_id in entry.runtime_data.devices:
+                        entry.runtime_data.fuel.set_price(mcu_id, call.data[ATTR_PRICE])
+                    entry.runtime_data.async_update_listeners()
+            return
+        coordinator, mcu_id = _find(call)
+        coordinator.fuel.set_price(mcu_id, call.data[ATTR_PRICE])
+        coordinator.async_update_listeners()
+
+    async def _reset_learning(call: ServiceCall) -> None:
+        coordinator, mcu_id = _find(call)
+        coordinator.learner.reset(mcu_id)
+        coordinator.async_update_listeners()
+
+    hass.services.async_register(DOMAIN, SERVICE_SET_PRICE, _set_price, schema=SET_PRICE_SCHEMA)
+    hass.services.async_register(
+        DOMAIN, SERVICE_RESET_LEARNING, _reset_learning, schema=DEVICE_SCHEMA
+    )
     hass.services.async_register(DOMAIN, SERVICE_REFUEL, _refuel, schema=REFUEL_SCHEMA)
     hass.services.async_register(DOMAIN, SERVICE_SET_TANK, _set_tank, schema=SET_TANK_SCHEMA)
     return True
@@ -103,7 +141,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: AirrexConfigEntry) -> bo
     await coordinator.async_config_entry_first_refresh()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     coordinator.unsub_external = coordinator.async_track_external()
+    coordinator.unsub_co = coordinator.async_track_co()
+    if coordinator.co_alarm_now():
+        for mcu_id in coordinator.devices:
+            hass.async_create_task(coordinator.async_co_shutdown(mcu_id, "Alarm beim Start"))
     entry.async_on_unload(lambda: coordinator.unsub_external())
+    entry.async_on_unload(lambda: coordinator.unsub_co())
     return True
 
 
@@ -116,6 +159,8 @@ async def _async_options_updated(hass: HomeAssistant, entry: AirrexConfigEntry) 
     coordinator = entry.runtime_data
     coordinator.unsub_external()
     coordinator.unsub_external = coordinator.async_track_external()
+    coordinator.unsub_co()
+    coordinator.unsub_co = coordinator.async_track_co()
     coordinator.async_update_listeners()
     for mcu_id in coordinator.devices:
         hass.async_create_task(coordinator.async_regulate(mcu_id, force=True))
