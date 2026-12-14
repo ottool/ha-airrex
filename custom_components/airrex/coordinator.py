@@ -139,6 +139,7 @@ class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
         self.preheat_until: dict[str, float] = {}
         self._preheat_started: dict[str, bool] = {}
         self._preheat_warned: dict[str, bool] = {}
+        self._last_stage_fix: dict[str, float] = {}
         self.learner = Learner(hass, entry.entry_id)
 
     # ------------------------------------------------------------------
@@ -811,7 +812,13 @@ class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
                         mcu_id, lambda s: s.mode == MODE_MANUAL, 10
                     ):
                         raise HomeAssistantError("Gerät hat den manuellen Betrieb nicht bestätigt")
-                if self.states[mcu_id].oil_pump != 1:
+                cur = self.states[mcu_id]
+                needs_fix = (
+                    cur.oil_pump == 1
+                    and self.live_stage(mcu_id) == 2
+                    and time.monotonic() - self._last_stage_fix.get(mcu_id, 0.0) > 90
+                )
+                if cur.oil_pump != 1 or needs_fix:
                     await self.async_set_stage(mcu_id, False)
             elif st.mode != MODE_THERMOSTAT or st.config_temp != standby:
                 _LOGGER.debug("Regelung %s: kein Bedarf, Thermostat auf %s °C", mcu_id, standby)
@@ -944,6 +951,17 @@ class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
         if st is None:
             raise HomeAssistantError("Gerätezustand unbekannt")
         if st.oil_pump == want:
+            if high or self.live_stage(mcu_id) != 2 or st.mode != MODE_MANUAL:
+                return
+            # Firmware 16: Nach dem Zünden läuft sie trotz Einstellung LO auf HI.
+            # Einmal HI und wieder LO drücken, dann übernimmt sie LO wirklich.
+            _LOGGER.debug("Stufe %s: Einstellung LO, läuft aber HI, Taste neu drücken", mcu_id)
+            await self.async_send(mcu_id, _CMD_UP, 1)
+            await self._async_wait_for(mcu_id, lambda s: s.oil_pump == 2, 8)
+            await asyncio.sleep(STEP_DELAY_S)
+            await self.async_send(mcu_id, _CMD_DOWN, 1)
+            await self._async_wait_for(mcu_id, lambda s: s.oil_pump == 1, 8)
+            self._last_stage_fix[mcu_id] = time.monotonic()
             return
         attempts = [(CMD_FAN_LEVEL, 1 if high else 0)]
         if st.mode == MODE_MANUAL:
