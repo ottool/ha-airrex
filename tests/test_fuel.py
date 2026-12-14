@@ -26,3 +26,16 @@ async def test_fuel_book_real_rate(hass):
     # Voll getankt setzt den Inhalt auf die Tankgröße
     book.refuel("m", 5, 45, full=True)
     assert dev.tank_liters == 45
+
+
+async def test_fuel_book_merge(hass):
+    book = FuelBook(hass, "test2")
+    book.refuel("m", 20, 45, tank_estimate=10)
+    book.refuel("m", 5, 45)  # gleich danach: gleicher Tankvorgang
+    dev = book.get("m")
+    assert len(dev.refuels) == 1 and dev.refuels[0]["liters"] == 25
+    assert dev.tank_liters == 35
+    book.sample("m", True, 1.0, now=1000)
+    book.sample("m", True, 1.0, now=1300)  # Brennzeit dazwischen
+    book.refuel("m", 10, 45)
+    assert len(dev.refuels) == 2

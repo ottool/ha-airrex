@@ -27,6 +27,9 @@ SAVE_DELAY_S = 60
 # Längere Lücken (z. B. Neustart, Verbindung weg) nicht als Brennzeit zählen
 MAX_GAP_S = 600
 MAX_REFUELS_KEPT = 200
+# Mehrere Einträge kurz hintereinander ohne Brennzeit dazwischen (z. B. 20 l + 5 l)
+# gelten als ein Tankvorgang
+MERGE_WINDOW_S = 900
 
 
 @dataclass
@@ -157,17 +160,39 @@ class FuelBook:
         tank_estimate: float | None = None,
     ) -> DeviceFuel:
         dev = self.get(mcu_id)
-        if dev.ref_burn_seconds is None:
-            dev.ref_burn_seconds = dev.burn_seconds
-        dev.last_refuel_burn_seconds = dev.burn_seconds
-        dev.refuels.append(
-            {
-                "time": time.time(),
-                "liters": round(float(liters), 2),
-                "price": None if price is None else round(float(price), 3),
-                "full": bool(full),
-            }
-        )
+        now = time.time()
+        last = dev.refuels[-1] if dev.refuels else None
+        if (
+            last is not None
+            and now - float(last["time"]) <= MERGE_WINDOW_S
+            and dev.last_refuel_burn_seconds == dev.burn_seconds
+        ):
+            # Kombination (z. B. 20 l + 5 l): zum letzten Tankvorgang addieren
+            old_l = float(last["liters"])
+            new_l = old_l + float(liters)
+            if price is not None:
+                old_p = last.get("price")
+                last["price"] = round(
+                    float(price)
+                    if old_p is None
+                    else (old_l * float(old_p) + float(liters) * float(price)) / new_l,
+                    3,
+                )
+            last["liters"] = round(new_l, 2)
+            last["full"] = bool(last.get("full")) or bool(full)
+            last["time"] = now
+        else:
+            if dev.ref_burn_seconds is None:
+                dev.ref_burn_seconds = dev.burn_seconds
+            dev.last_refuel_burn_seconds = dev.burn_seconds
+            dev.refuels.append(
+                {
+                    "time": now,
+                    "liters": round(float(liters), 2),
+                    "price": None if price is None else round(float(price), 3),
+                    "full": bool(full),
+                }
+            )
         if full:
             dev.tank_liters = capacity
         else:

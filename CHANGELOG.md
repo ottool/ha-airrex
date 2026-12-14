@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1
+
+- Refuel log: entries within 15 minutes without burner time in between are merged into one
+  refuel (e.g. 20 l + 5 l from two buttons), so combinations do not distort the measurement.
+
 ## 0.3.0
 
 - **Refuel log:** new actions `airrex.tanken` (litres, default 20, optional price per litre,
