@@ -78,7 +78,8 @@
               "min_off_minutes": "Mindestpause (Minuten)",
               "outdoor_source": "Außentemperatur (Wetter oder Sensor)",
               "control_mode": "Regelart",
-              "boost_kelvin": "HI zum Aufheizen ab (K unter Ziel)"
+              "boost_kelvin": "Aufheizen auf HI ab (K unter Ziel beim Start)",
+              "hold_above": "Auf LO halten bis Ziel plus (K)"
             },
             "data_description": {
               "external_sensor": "Fühler am Arbeitsplatz. Dann heizt die Anlage, bis dieser die Wohlfühltemperatur erreicht. Fällt er aus, regelt das Gerät selbst.",
@@ -87,7 +88,8 @@
               "min_on_minutes": "Gegen häufiges Takten. Gilt nicht, wenn es mehr als 1 K daneben liegt.",
               "outdoor_source": "Für Vorheizzeit und Dämmwert. Leer lassen nimmt die Wetter-Entität von Home Assistant.",
               "control_mode": "„Manuell LO“: bei Wärmebedarf läuft die Airrex im manuellen Betrieb auf LO, sonst Thermostat auf Bereitschaftstemperatur (Flamme aus, Fernstart bleibt). Leiser und für Firmware, die im Automatikbetrieb nur HI fährt.",
-              "boost_kelvin": "Nur bei „Manuell LO“: Liegt es mehr als so viele Grad unter der Wohlfühltemperatur, läuft die Airrex auf HI, sonst LO. 0 = immer LO."
+              "boost_kelvin": "Nur bei „Manuell LO“: Liegt es beim Start mehr als so viele Grad unter dem Ziel, heizt die Airrex auf HI bis zum Ziel und hält dann auf LO. Kleinere Nachheizungen laufen gleich auf LO.",
+              "hold_above": "Am Ziel läuft sie auf LO weiter und schaltet erst so viel darüber ab. Gibt kalten Wänden und Flächen Zeit nachzuziehen und spart Starts."
             }
           },
           "sicherheit": {

@@ -67,6 +67,8 @@ from .const import (
     OPT_CONTROL,
     OPT_BOOST_K,
     DEFAULT_BOOST_K,
+    OPT_HOLD_ABOVE,
+    DEFAULT_HOLD_ABOVE,
     LO_AFTER_IGNITION_S,
     CONTROL_MANUAL_LO,
     RPM_LO_HI_LIMIT,
@@ -146,6 +148,8 @@ class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
         self._preheat_warned: dict[str, bool] = {}
         self._last_stage_fix: dict[str, float] = {}
         self._flame_since: dict[str, float] = {}
+        # Aufheizphase (HI bis zum Ziel) je Gerät
+        self._heating_up: dict[str, bool] = {}
         self.learner = Learner(hass, entry.entry_id)
 
     # ------------------------------------------------------------------
@@ -785,42 +789,53 @@ class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
             _LOGGER.warning("Regelung: Solltemperatur setzen fehlgeschlagen: %s", err)
 
     def boost_wanted(self, mcu_id: str) -> bool:
-        """HI zum Aufheizen, solange es deutlich unter dem Ziel ist.
-
-        Mit eingeschaltetem Sparbetrieb nie: dann läuft sie immer auf LO.
-        """
+        """HI während der Aufheizphase. Mit Sparbetrieb (Leise) nie."""
         if self.eco.get(mcu_id, False):
             return False
-        boost = float(self.entry.options.get(OPT_BOOST_K, DEFAULT_BOOST_K))
-        temp = self.room_temperature(mcu_id)
-        if boost <= 0 or temp is None:
-            return False
-        return self.get_comfort_temp(mcu_id) - temp > boost
+        return self._heating_up.get(mcu_id, False)
 
     def manual_demand(self, mcu_id: str) -> bool:
-        """Wärmebedarf für die Regelart „manuell LO“."""
+        """Wärmebedarf und Aufheizphase für die Regelart „Manuell LO“.
+
+        Aufheizen auf HI bis zur Wohlfühltemperatur, dann auf LO weiterlaufen bis
+        Ziel + Puffer, dann aus. Hält LO die Temperatur nicht, wieder HI.
+        """
         if not self.heating_on.get(mcu_id, False) or self.co_alarm_now():
             self._demand[mcu_id] = False
+            self._heating_up[mcu_id] = False
             return False
         temp = self.room_temperature(mcu_id)
         if temp is None:
             return self._demand.get(mcu_id, False)
         before = self._demand.get(mcu_id, False)
         opts = self.entry.options
+        target = self.get_comfort_temp(mcu_id)
+        hyst = self.external_hysteresis
+        boost = float(opts.get(OPT_BOOST_K, DEFAULT_BOOST_K))
         demand = self.learner.decide(
             mcu_id,
             before,
             temp,
-            self.get_comfort_temp(mcu_id),
-            self.external_hysteresis,
+            target,
+            hyst,
             learning=bool(opts.get(OPT_LEARNING, True)),
             min_on_s=float(opts.get(OPT_MIN_ON, DEFAULT_MIN_ON)) * 60,
             min_off_s=float(opts.get(OPT_MIN_OFF, DEFAULT_MIN_OFF)) * 60,
+            hold=float(opts.get(OPT_HOLD_ABOVE, DEFAULT_HOLD_ABOVE)),
         )
         if before and not demand:
             self.learner.note_heating_rate(mcu_id, temp)
         self.learner.observe(mcu_id, demand, temp)
         self._demand[mcu_id] = demand
+        # Aufheizphase führen
+        if not demand:
+            self._heating_up[mcu_id] = False
+        elif temp >= target:
+            self._heating_up[mcu_id] = False  # Ziel erreicht: halten auf LO
+        elif not before and target - temp > boost:
+            self._heating_up[mcu_id] = True  # kalter Start
+        elif before and target - temp > max(boost, hyst):
+            self._heating_up[mcu_id] = True  # LO hält nicht, wieder HI
         return demand
 
     async def _async_regulate_manual(

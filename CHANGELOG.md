@@ -1,9 +1,12 @@
 # Changelog
 
-## 0.7.2
+## 0.8.0
 
-- Switch "Sparbetrieb" in control mode "Manual LO": on = always LO, also while heating up
-  (quieter, slower). Off = HI for heating up, LO for holding.
+- **Heat up on HI, hold on LO** (control mode "Manual LO"): when it is more than 1 K (option)
+  below the comfort temperature at start, the heater runs HI up to the target. At the target it
+  keeps running on LO and only stops at target + 0.5 K (option "Auf LO halten bis Ziel plus").
+  If LO cannot hold the temperature, it goes back to HI. Smaller top-ups run on LO.
+- Switch "Sparbetrieb" in "Manual LO": on = quiet, always LO, also while heating up.
 
 ## 0.7.1
 

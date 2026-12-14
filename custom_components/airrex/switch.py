@@ -78,8 +78,8 @@ class AirrexHeatingSwitch(AirrexEntity, SwitchEntity, RestoreEntity):
 class AirrexEcoSwitch(AirrexEntity, SwitchEntity, RestoreEntity):
     """Sparbetrieb.
 
-    Regelart „Manuell LO“: an = immer LO, auch beim Aufheizen. Aus = HI zum Aufheizen,
-    LO zum Halten.
+    Regelart „Manuell LO“: an = Leise, immer LO, auch beim Aufheizen.
+    Aus = Aufheizen auf HI bis zum Ziel, dann auf LO halten.
     Regelart „Thermostat des Geräts“: Solltemperatur des Geräts nur knapp über der
     Raumtemperatur, damit es LO wählt (wirkt ab Steuerungsfirmware 16 nicht mehr).
     """
@@ -89,7 +89,7 @@ class AirrexEcoSwitch(AirrexEntity, SwitchEntity, RestoreEntity):
     @property
     def extra_state_attributes(self):
         if self.coordinator.manual_lo_control:
-            return {"wirkung": "an: immer LO; aus: HI zum Aufheizen, LO zum Halten"}
+            return {"wirkung": "an: leise, immer LO; aus: Aufheizen auf HI bis zum Ziel, dann LO halten"}
         return {"wirkung": "Gerätesoll knapp über Raumtemperatur"}
     _attr_icon = "mdi:leaf"
     _attr_entity_category = EntityCategory.CONFIG
