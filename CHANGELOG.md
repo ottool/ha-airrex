@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.1
+
+- Manual LO: firmware 16 runs HI after ignition even though LO is set. The integration now
+  detects this from the burner speed and presses HI and LO again once, which makes the heater
+  really switch to LO (tested: 3750 to 3190 rpm).
+
 ## 0.6.0
 
 - **Control mode "Manual LO"** (options, section thermostat): on heat demand the heater runs in
