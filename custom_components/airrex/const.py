@@ -162,3 +162,10 @@ SERVICE_PREHEAT = "vorheizen"
 SERVICE_PREHEAT_CANCEL = "vorheizen_abbrechen"
 PREHEAT_SAFETY = 1.15  # 15 % Puffer auf die berechnete Vorheizzeit
 PREHEAT_EXTRA_MIN = 5
+
+# Regelart
+OPT_CONTROL = "control_mode"
+CONTROL_THERMOSTAT = "thermostat"  # Gerätesoll nachführen, Gerät wählt LO/HI selbst
+CONTROL_MANUAL_LO = "manual_lo"  # Bedarf: manuell auf LO, kein Bedarf: Thermostat 0 °C
+# Laufende Stufe an der Brennerdrehzahl erkennen (gemessen AH-500i: LO ~3200, HI ~3700)
+RPM_LO_HI_LIMIT = 3450

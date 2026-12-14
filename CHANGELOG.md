@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.0
+
+- **Control mode "Manual LO"** (options, section thermostat): on heat demand the heater runs in
+  manual mode on LO, without demand it goes to thermostat at the standby temperature (flame
+  off, remote start kept). Tested on an AH-500i with controller firmware 16, which only runs HI
+  in auto mode: switching to manual remotely ignites it, thermostat 0 °C stops it.
+- LO/HI is set with the arrow commands in manual mode (like the keys on the heater), with
+  confirmation, falling back to the old command.
+- **Live stage** detected from the burner speed (AH-500i: LO about 3200, HI about 3700 rpm).
+  New sensor "Stufe läuft", climate fan mode and the fuel estimate use it.
+
 ## 0.5.0
 
 - **Preheat:** entity "Warm um" and actions `airrex.vorheizen` / `airrex.vorheizen_abbrechen`.

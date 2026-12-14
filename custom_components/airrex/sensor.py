@@ -470,6 +470,20 @@ def _ts(value):
 
 MODEL_SENSORS: tuple[AirrexBookDescription, ...] = (
     AirrexBookDescription(
+        key="stage_live",
+        name="Stufe läuft",
+        icon="mdi:fan-speed-1",
+        device_class=SensorDeviceClass.ENUM,
+        options=["LO", "HI", "aus"],
+        value_fn=lambda c, m: "aus"
+        if not (c.states.get(m) and c.states[m].power and c.states[m].burning)
+        else {1: "LO", 2: "HI"}.get(c.live_stage(m)),
+        attrs_fn=lambda c, m: {
+            "drehzahl": c.states[m].rpm if c.states.get(m) else None,
+            "hinweis": "Erkannt an der Brennerdrehzahl (unter 3450 U/min = LO).",
+        },
+    ),
+    AirrexBookDescription(
         key="preheat_minutes",
         name="Vorheizzeit",
         icon="mdi:timer-play-outline",

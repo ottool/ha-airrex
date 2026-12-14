@@ -34,6 +34,9 @@ from .const import (
     OPT_MIN_OFF,
     OPT_MIN_ON,
     OPT_PRICE_SENSOR,
+    OPT_CONTROL,
+    CONTROL_THERMOSTAT,
+    CONTROL_MANUAL_LO,
     OPT_OUTDOOR,
     FUEL_RATES,
     OPT_ALLOW_REMOTE_OFF,
@@ -189,6 +192,15 @@ class AirrexOptionsFlow(OptionsFlow):
         )
         thermostat = vol.Schema(
             {
+                vol.Required(
+                    OPT_CONTROL, default=o.get(OPT_CONTROL, CONTROL_THERMOSTAT)
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=[CONTROL_THERMOSTAT, CONTROL_MANUAL_LO],
+                        translation_key="control_mode",
+                        mode=selector.SelectSelectorMode.LIST,
+                    )
+                ),
                 **dict([entity(OPT_EXT_SENSOR, ["sensor", "climate"])]),
                 **dict([entity(OPT_OUTDOOR, ["weather", "sensor"])]),
                 vol.Required(

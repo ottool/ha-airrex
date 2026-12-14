@@ -203,6 +203,9 @@ Die App funktioniert parallel weiter.
 - **Vorheizen:** „Warm um“ setzen, die Heizung startet rechtzeitig. Dafür lernt die
   Integration aus Raum- und Außentemperatur, wie schnell die Halle auskühlt (Sensor
   „Auskühlzeit“, ein Maß für die Dämmung) und wie schnell die Heizung sie aufheizt.
+- **Regelart „Manuell LO“:** Seit Steuerungsfirmware 16 fährt die Airrex im Automatikbetrieb
+  nur noch HI. In dieser Regelart läuft sie bei Wärmebedarf im manuellen Betrieb auf LO und geht
+  sonst auf Thermostat mit Bereitschaftstemperatur. Fernstart bleibt dabei erhalten.
 - **Installation:** HACS > Benutzerdefinierte Repositories > `https://github.com/ottool/ha-airrex`,
   Typ Integration. Danach unter Geräte & Dienste "Airrex-HA" hinzufügen und mit dem
   Konto aus der App anmelden.

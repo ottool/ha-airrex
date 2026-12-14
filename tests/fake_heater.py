@@ -8,7 +8,7 @@ st = {"0": "0", "1": "ESMLNOX", "2": "0", "3": "0", "4": "12", "5": "20", "6": "
       "8": "0", "9": "0", "10": "0", "11": "00037", "12": "230", "13": "0", "14": "C", "15": "16",
       "16": "0000", "17": "1", "18": "0", "19": "0000", "100": "01", "101": "m",
       "102": "aabbccddeeff", "103": "2004", "104": "ESMLNOX", "105": MID, "106": "-50"}
-time_value = 3  # Wert, den hoch/runter im manuellen Modus verstellt
+
 
 
 def update_burn():
@@ -28,7 +28,7 @@ def respond(c, cmd, value):
 
 
 def on_msg(c, u, m):
-    global time_value
+
     if m.topic.endswith("/button"):  # simuliert den Einschalttaster am Gerät
         st["2"] = "1" if st["2"] == "0" else "0"
         pub_state(c)
@@ -54,8 +54,10 @@ def on_msg(c, u, m):
             st["5"] = f"{max(0, min(40, t)):02d}"
             respond(c, cmd, st["5"])
         else:
-            time_value += 1 if cmd == "3" else -1
-            respond(c, cmd, f"{time_value:02d}")
+            # Manuell: Pfeiltasten wählen die Stufe (1017: 1 = LO, 2 = HI)
+            st["17"] = "2" if cmd == "3" else "1"
+            respond(c, cmd, st["17"])
+            pub_state(c)
     elif cmd == "5":
         st["19"] = f"{int(v):04d}"
         respond(c, cmd, v)

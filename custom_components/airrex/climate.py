@@ -90,7 +90,11 @@ class AirrexClimate(AirrexEntity, ClimateEntity):
     @property
     def native_target_temperature(self) -> float | None:
         st = self.state_obj
-        if st is None or st.mode != MODE_THERMOSTAT:
+        if st is None:
+            return None
+        if self.coordinator.is_regulated(self.mcu_id):
+            return self.coordinator.target_for_climate(self.mcu_id)
+        if st.mode != MODE_THERMOSTAT:
             return None
         return self.coordinator.target_for_climate(self.mcu_id)
 
@@ -107,11 +111,11 @@ class AirrexClimate(AirrexEntity, ClimateEntity):
 
     @property
     def fan_mode(self) -> str | None:
-        st = self.state_obj
-        # 1017: 1 = LO, 2 = HI (Anzeige am Gerät)
-        if st is None or st.oil_pump not in (1, 2):
+        # Laufende Stufe (bei Flamme an der Drehzahl erkannt), sonst Einstellung
+        stage = self.coordinator.live_stage(self.mcu_id)
+        if stage not in (1, 2):
             return None
-        return FAN_HIGH if st.oil_pump == 2 else FAN_LOW
+        return FAN_HIGH if stage == 2 else FAN_LOW
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -159,7 +163,7 @@ class AirrexClimate(AirrexEntity, ClimateEntity):
         await self.coordinator.async_set_mode(self.mcu_id, mode)
 
     async def async_set_fan_mode(self, fan_mode: str) -> None:
-        await self.coordinator.async_set_fan_level(self.mcu_id, 1 if fan_mode == FAN_HIGH else 0)
+        await self.coordinator.async_set_stage(self.mcu_id, fan_mode == FAN_HIGH)
 
 
 # Ältere HA-Versionen (vor 2026.x) kennen die native_*-Eigenschaften noch nicht.
