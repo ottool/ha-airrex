@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.1
+
+- Room model learns from real-life cycles: heating power from short runs (from 8 minutes after
+  a 5 minute start-up, weighted by duration), cool-down time from 1 to 2 hour windows after
+  skipping the first 45 minutes (fast air cooling would otherwise make the insulation look
+  worse than it is). Before, runs of 15 to 20 minutes and cool-downs under 6 hours were not
+  evaluated at all.
+
 ## 0.8.0
 
 - **Heat up on HI, hold on LO** (control mode "Manual LO"): when it is more than 1 K (option)

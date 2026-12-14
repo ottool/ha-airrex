@@ -108,9 +108,14 @@ class DeviceLearn:
 # Startwerte, bis gelernt wurde
 DEFAULT_K = 0.08  # 1/h, Auskühlzeitkonstante 12,5 h
 DEFAULT_P = 4.0  # K/h Heizleistung bei gleicher Innen- und Außentemperatur
-MIN_WINDOW_S = 45 * 60
-MAX_WINDOW_S = 6 * 3600
-SKIP_AFTER_START_S = 10 * 60
+# Auskühlen: erste Zeit nach dem Abschalten nicht werten (warme Luft fällt schnell,
+# interessant ist die Gebäudemasse), dann in Fenstern von 1 bis 2 Stunden messen
+COOL_SKIP_S = 45 * 60
+COOL_MIN_WINDOW_S = 60 * 60
+COOL_MAX_WINDOW_S = 2 * 3600
+# Heizen: Anlauf nicht werten, kurze Läufe reichen (Gewichtung nach Dauer)
+SKIP_AFTER_START_S = 5 * 60
+HEAT_MIN_WINDOW_S = 8 * 60
 
 
 def preheat_hours(
@@ -286,14 +291,15 @@ class Learner:
             dev.win_out_sum = dev.win_in_sum = 0.0
             dev.win_n = 0
             return
-        if burning and now - dev.win_phase_since < SKIP_AFTER_START_S:
-            # Anlaufphase nicht werten, Fenster nachziehen
+        skip = SKIP_AFTER_START_S if burning else COOL_SKIP_S
+        if now - dev.win_phase_since < skip:
+            # Anlauf bzw. erste Abkühlung nicht werten, Fenster nachziehen
             dev.win_start = (now, t_in, t_out)
             return
         dev.win_out_sum += t_out
         dev.win_in_sum += t_in
         dev.win_n += 1
-        if now - dev.win_start[0] >= MAX_WINDOW_S:
+        if not burning and now - dev.win_start[0] >= COOL_MAX_WINDOW_S:
             self._close_window(dev, now, t_in)
             dev.win_start = (now, t_in, t_out)
             dev.win_out_sum = dev.win_in_sum = 0.0
@@ -304,7 +310,7 @@ class Learner:
             return
         t0, temp0, _ = dev.win_start
         hours = (now - t0) / 3600
-        if now - t0 < MIN_WINDOW_S:
+        if now - t0 < (HEAT_MIN_WINDOW_S if dev.win_burning else COOL_MIN_WINDOW_S):
             return
         out = dev.win_out_sum / dev.win_n
         if not dev.win_burning:
@@ -322,7 +328,12 @@ class Learner:
             mean_in = dev.win_in_sum / dev.win_n
             p = (t_in - temp0) / hours + k * (mean_in - out)
             if 0.2 < p < 50:
-                dev.p_kph = round(_ema(dev.p_kph, p), 2)
+                # kurze Läufe zählen weniger: 30 Minuten = volles Gewicht
+                weight = min(1.0, hours * 2)
+                old = dev.p_kph
+                dev.p_kph = round(
+                    p if old is None else old + ALPHA * weight * (p - old), 2
+                )
                 dev.p_samples += 1
                 self._save()
 
