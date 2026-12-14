@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.0
+
+- **HI for heating up** (control mode "Manual LO"): more than X K below the comfort
+  temperature the heater runs HI, closer to the target LO. Option "HI zum Aufheizen ab",
+  default 2 K, 0 = always LO.
+- Fewer beeps: the LO correction after ignition now waits 4 minutes (the heater ignores LO in
+  that phase anyway) and then retries at most every 2 minutes.
+
 ## 0.6.2
 
 - LO correction after ignition: observed that firmware 16 ignores LO for about 2 to 3 minutes

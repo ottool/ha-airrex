@@ -206,6 +206,8 @@ Die App funktioniert parallel weiter.
 - **Regelart „Manuell LO“:** Seit Steuerungsfirmware 16 fährt die Airrex im Automatikbetrieb
   nur noch HI. In dieser Regelart läuft sie bei Wärmebedarf im manuellen Betrieb auf LO und geht
   sonst auf Thermostat mit Bereitschaftstemperatur. Fernstart bleibt dabei erhalten.
+- **HI zum Aufheizen:** In der Regelart „Manuell LO“ läuft die Airrex auf HI, solange es mehr
+  als 2 °C (einstellbar) unter dem Ziel ist, danach leise auf LO.
 - **Installation:** HACS > Benutzerdefinierte Repositories > `https://github.com/ottool/ha-airrex`,
   Typ Integration. Danach unter Geräte & Dienste "Airrex-HA" hinzufügen und mit dem
   Konto aus der App anmelden.
