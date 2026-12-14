@@ -64,6 +64,12 @@ from .const import (
     OPT_MIN_OFF,
     OPT_MIN_ON,
     OPT_PRICE_SENSOR,
+    OPT_CONTROL,
+    CONTROL_MANUAL_LO,
+    RPM_LO_HI_LIMIT,
+    MODE_MANUAL,
+    CMD_TEMP_DOWN as _CMD_DOWN,
+    CMD_TEMP_UP as _CMD_UP,
     DEFAULT_OUTDOOR,
     OPT_OUTDOOR,
     PREHEAT_EXTRA_MIN,
@@ -348,9 +354,9 @@ class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
         if real is not None:
             return round(real, 3)
         lo, hi = self.fuel_rates(mcu_id)
-        if st.oil_pump == POWER_HI:
+        if self.live_stage(mcu_id) == POWER_HI:
             return hi
-        if st.oil_pump == POWER_LO:
+        if self.live_stage(mcu_id) == POWER_LO:
             return lo
         return hi
 
@@ -644,7 +650,28 @@ class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
 
     def is_regulated(self, mcu_id: str) -> bool:
         """Wird die Solltemperatur des Geräts von Home Assistant nachgeführt?"""
-        return bool(self.external_sensor) or self.eco.get(mcu_id, False)
+        return (
+            bool(self.external_sensor)
+            or self.eco.get(mcu_id, False)
+            or self.manual_lo_control
+        )
+
+    @property
+    def manual_lo_control(self) -> bool:
+        return self.entry.options.get(OPT_CONTROL) == CONTROL_MANUAL_LO
+
+    def live_stage(self, mcu_id: str) -> int | None:
+        """Stufe, die gerade wirklich läuft: 1 = LO, 2 = HI.
+
+        Im Thermostatbetrieb meldet das Gerät nur die Einstellung, deshalb bei
+        brennender Flamme an der Brennerdrehzahl erkennen.
+        """
+        st = self.states.get(mcu_id)
+        if st is None:
+            return None
+        if st.power and st.burning and st.rpm:
+            return 1 if st.rpm < RPM_LO_HI_LIMIT else 2
+        return st.oil_pump
 
     def target_for_climate(self, mcu_id: str) -> float | None:
         """Solltemperatur, die das Klima-Element zeigt."""
@@ -708,6 +735,9 @@ class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
     ) -> None:
         if not self.is_regulated(mcu_id):
             return
+        if self.manual_lo_control:
+            await self._async_regulate_manual(mcu_id, force, raise_errors)
+            return
         st = self.states.get(mcu_id)
         if st is None or not st.power or st.mode != MODE_THERMOSTAT or st.config_temp is None:
             return
@@ -734,6 +764,62 @@ class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
             if raise_errors:
                 raise
             _LOGGER.warning("Regelung: Solltemperatur setzen fehlgeschlagen: %s", err)
+
+    def manual_demand(self, mcu_id: str) -> bool:
+        """Wärmebedarf für die Regelart „manuell LO“."""
+        if not self.heating_on.get(mcu_id, False) or self.co_alarm_now():
+            self._demand[mcu_id] = False
+            return False
+        temp = self.room_temperature(mcu_id)
+        if temp is None:
+            return self._demand.get(mcu_id, False)
+        before = self._demand.get(mcu_id, False)
+        opts = self.entry.options
+        demand = self.learner.decide(
+            mcu_id,
+            before,
+            temp,
+            self.get_comfort_temp(mcu_id),
+            self.external_hysteresis,
+            learning=bool(opts.get(OPT_LEARNING, True)),
+            min_on_s=float(opts.get(OPT_MIN_ON, DEFAULT_MIN_ON)) * 60,
+            min_off_s=float(opts.get(OPT_MIN_OFF, DEFAULT_MIN_OFF)) * 60,
+        )
+        if before and not demand:
+            self.learner.note_heating_rate(mcu_id, temp)
+        self.learner.observe(mcu_id, demand, temp)
+        self._demand[mcu_id] = demand
+        return demand
+
+    async def _async_regulate_manual(
+        self, mcu_id: str, force: bool, raise_errors: bool
+    ) -> None:
+        st = self.states.get(mcu_id)
+        if st is None or not st.power:
+            return
+        lock = self._temp_locks.setdefault(mcu_id, asyncio.Lock())
+        if lock.locked():
+            return
+        demand = self.manual_demand(mcu_id)
+        standby = int(round(self.get_standby_temp(mcu_id)))
+        try:
+            if demand:
+                if st.mode != MODE_MANUAL:
+                    _LOGGER.debug("Regelung %s: Wärmebedarf, manuell auf LO", mcu_id)
+                    await self.async_set_mode(mcu_id, MODE_MANUAL)
+                    if not await self._async_wait_for(
+                        mcu_id, lambda s: s.mode == MODE_MANUAL, 10
+                    ):
+                        raise HomeAssistantError("Gerät hat den manuellen Betrieb nicht bestätigt")
+                if self.states[mcu_id].oil_pump != 1:
+                    await self.async_set_stage(mcu_id, False)
+            elif st.mode != MODE_THERMOSTAT or st.config_temp != standby:
+                _LOGGER.debug("Regelung %s: kein Bedarf, Thermostat auf %s °C", mcu_id, standby)
+                await self.async_set_temperature(mcu_id, standby)
+        except HomeAssistantError as err:
+            if raise_errors:
+                raise
+            _LOGGER.warning("Regelung (manuell LO) fehlgeschlagen: %s", err)
 
     @callback
     def async_track_external(self):
@@ -846,6 +932,27 @@ class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
 
     async def async_set_fan_level(self, mcu_id: str, level: int) -> None:
         await self.async_send(mcu_id, CMD_FAN_LEVEL, level)
+
+    async def async_set_stage(self, mcu_id: str, high: bool) -> None:
+        """LO/HI im manuellen Betrieb setzen.
+
+        Am Gerät wählen die Pfeiltasten im manuellen Betrieb die Stufe. Erst die
+        Pfeiltaste versuchen, dann den älteren Befehl, jeweils mit Bestätigung.
+        """
+        want = 2 if high else 1
+        st = self.states.get(mcu_id)
+        if st is None:
+            raise HomeAssistantError("Gerätezustand unbekannt")
+        if st.oil_pump == want:
+            return
+        attempts = [(CMD_FAN_LEVEL, 1 if high else 0)]
+        if st.mode == MODE_MANUAL:
+            attempts.insert(0, (_CMD_UP if high else _CMD_DOWN, 1))
+        for cmd, value in attempts:
+            await self.async_send(mcu_id, cmd, value)
+            if await self._async_wait_for(mcu_id, lambda s: s.oil_pump == want, 8):
+                return
+        raise HomeAssistantError("Gerät hat die Stufe nicht übernommen")
 
     async def async_set_lock(self, mcu_id: str, locked: bool) -> None:
         await self.async_send(mcu_id, CMD_LOCK, 1 if locked else 0)
