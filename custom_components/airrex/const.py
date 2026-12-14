@@ -170,8 +170,12 @@ CONTROL_MANUAL_LO = "manual_lo"  # Bedarf: manuell auf LO, kein Bedarf: Thermost
 # Laufende Stufe an der Brennerdrehzahl erkennen (gemessen AH-500i: LO ~3200, HI ~3700)
 RPM_LO_HI_LIMIT = 3450
 
-# HI zum Aufheizen: so viele Kelvin unter dem Ziel läuft die Airrex auf HI (0 = immer LO)
+# Aufheizen auf HI: liegt es beim Start mehr als so viele Kelvin unter dem Ziel,
+# heizt die Airrex auf HI bis zum Ziel, danach LO
 OPT_BOOST_K = "boost_kelvin"
-DEFAULT_BOOST_K = 2.0
+DEFAULT_BOOST_K = 1.0
+# Am Ziel weiter auf LO laufen bis Ziel + so viele Kelvin, dann aus
+OPT_HOLD_ABOVE = "hold_above"
+DEFAULT_HOLD_ABOVE = 0.5
 # Nach dem Zünden ignoriert Firmware 16 LO für 2 bis 3 Minuten
 LO_AFTER_IGNITION_S = 240

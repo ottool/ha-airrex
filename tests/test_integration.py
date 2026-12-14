@@ -167,7 +167,7 @@ async def test_full_setup(hass, aioclient_mock):
 
         # Regelart „manuell LO“: Bedarf = manuell auf LO, kein Bedarf = Thermostat 0 °C
         hass.states.async_set("sensor.fuehler", "10.0")
-        hass.config_entries.async_update_entry(entry, options={"allow_remote_off": False, "fuel_rate_lo": 1.05, "fuel_rate_hi": 1.42, "external_sensor": "sensor.fuehler", "external_hysteresis": 0.5, "control_mode": "manual_lo", "boost_kelvin": 0})
+        hass.config_entries.async_update_entry(entry, options={"allow_remote_off": False, "fuel_rate_lo": 1.05, "fuel_rate_hi": 1.42, "external_sensor": "sensor.fuehler", "external_hysteresis": 0.5, "control_mode": "manual_lo", "boost_kelvin": 20})
         await settle(5)
         await hass.services.async_call("climate", "set_temperature", {"entity_id": "climate.halle", "temperature": 19}, blocking=True)
         await settle(30)
@@ -175,13 +175,26 @@ async def test_full_setup(hass, aioclient_mock):
         assert s.attributes["preset_mode"] == "manuell", s.attributes
         assert s.attributes["fan_mode"] == "low", s.attributes
         assert s.attributes["temperature"] == 19
-        # HI zum Aufheizen: 9 K unter Ziel, Schwelle 2 K
+        # Aufheizen auf HI: 9 K unter Ziel, Schwelle 2 K (Neustart der Bedarfsphase nötig)
         hass.config_entries.async_update_entry(entry, options={**entry.options, "boost_kelvin": 2})
+        await hass.services.async_call("switch", "turn_off", {"entity_id": "switch.halle_heizen"}, blocking=True)
+        await settle(20)
+        await hass.services.async_call("switch", "turn_on", {"entity_id": "switch.halle_heizen"}, blocking=True)
         await settle(30)
         assert hass.states.get("climate.halle").attributes["fan_mode"] == "high"
-        hass.states.async_set("sensor.fuehler", "18.0")
+        # Sparbetrieb an: trotz großem Abstand LO
+        hass.states.async_set("sensor.fuehler", "10.0")
+        await hass.services.async_call("switch", "turn_on", {"entity_id": "switch.halle_sparbetrieb"}, blocking=True)
         await settle(30)
         assert hass.states.get("climate.halle").attributes["fan_mode"] == "low"
+        await hass.services.async_call("switch", "turn_off", {"entity_id": "switch.halle_sparbetrieb"}, blocking=True)
+        await settle(30)
+        assert hass.states.get("climate.halle").attributes["fan_mode"] == "high"
+        # Ziel erreicht: weiter auf LO (halten), erst über Ziel + 0,5 aus
+        hass.states.async_set("sensor.fuehler", "19.2")
+        await settle(30)
+        s = hass.states.get("climate.halle")
+        assert s.attributes["fan_mode"] == "low" and s.attributes["preset_mode"] == "manuell", s.attributes
         hass.states.async_set("sensor.fuehler", "20.5")
         await settle(40)
         s = hass.states.get("climate.halle")

@@ -37,6 +37,8 @@ from .const import (
     OPT_CONTROL,
     OPT_BOOST_K,
     DEFAULT_BOOST_K,
+    OPT_HOLD_ABOVE,
+    DEFAULT_HOLD_ABOVE,
     CONTROL_THERMOSTAT,
     CONTROL_MANUAL_LO,
     OPT_OUTDOOR,
@@ -206,6 +208,9 @@ class AirrexOptionsFlow(OptionsFlow):
                 vol.Required(OPT_BOOST_K, default=o.get(OPT_BOOST_K, DEFAULT_BOOST_K)): vol.All(
                     vol.Coerce(float), vol.Range(min=0, max=20)
                 ),
+                vol.Required(
+                    OPT_HOLD_ABOVE, default=o.get(OPT_HOLD_ABOVE, DEFAULT_HOLD_ABOVE)
+                ): vol.All(vol.Coerce(float), vol.Range(min=0, max=5)),
                 **dict([entity(OPT_EXT_SENSOR, ["sensor", "climate"])]),
                 **dict([entity(OPT_OUTDOOR, ["weather", "sensor"])]),
                 vol.Required(
