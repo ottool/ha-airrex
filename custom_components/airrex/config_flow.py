@@ -34,6 +34,7 @@ from .const import (
     OPT_MIN_OFF,
     OPT_MIN_ON,
     OPT_PRICE_SENSOR,
+    OPT_OUTDOOR,
     FUEL_RATES,
     OPT_ALLOW_REMOTE_OFF,
     OPT_EXT_HYSTERESIS,
@@ -189,6 +190,7 @@ class AirrexOptionsFlow(OptionsFlow):
         thermostat = vol.Schema(
             {
                 **dict([entity(OPT_EXT_SENSOR, ["sensor", "climate"])]),
+                **dict([entity(OPT_OUTDOOR, ["weather", "sensor"])]),
                 vol.Required(
                     OPT_EXT_HYSTERESIS, default=o.get(OPT_EXT_HYSTERESIS, DEFAULT_EXT_HYSTERESIS)
                 ): vol.All(vol.Coerce(float), vol.Range(min=0.1, max=5)),

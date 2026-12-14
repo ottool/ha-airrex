@@ -184,6 +184,7 @@ async def async_setup_entry(
         entities.append(AirrexFuelTotalSensor(coordinator, dev))
         entities.extend(AirrexBookSensor(coordinator, dev, desc) for desc in BOOK_SENSORS)
         entities.extend(AirrexBookSensor(coordinator, dev, desc) for desc in LEARN_SENSORS)
+        entities.extend(AirrexBookSensor(coordinator, dev, desc) for desc in MODEL_SENSORS)
     async_add_entities(entities)
 
 
@@ -459,6 +460,67 @@ LEARN_SENSORS: tuple[AirrexBookDescription, ...] = (
         entity_category=EntityCategory.DIAGNOSTIC,
         state_class=SensorStateClass.MEASUREMENT,
         value_fn=lambda c, m: c.learner.get(m).cycles_per_hour(),
+    ),
+)
+
+
+def _ts(value):
+    return None if value is None else datetime.fromtimestamp(value, timezone.utc)
+
+
+MODEL_SENSORS: tuple[AirrexBookDescription, ...] = (
+    AirrexBookDescription(
+        key="preheat_minutes",
+        name="Vorheizzeit",
+        icon="mdi:timer-play-outline",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.MINUTES,
+        suggested_display_precision=0,
+        value_fn=lambda c, m: None
+        if (h := c.preheat_hours_now(m)) is None
+        else round(h * 60),
+        attrs_fn=lambda c, m: {
+            "raum": c.room_temperature(m),
+            "aussen": c.outdoor_temperature(),
+            "ziel": c.get_comfort_temp(m),
+            "erreichbar": c.preheat_hours_now(m) is not None,
+        },
+    ),
+    AirrexBookDescription(
+        key="preheat_start",
+        name="Vorheizen startet",
+        icon="mdi:clock-start",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        value_fn=lambda c, m: _ts(c.preheat_start(m)),
+    ),
+    AirrexBookDescription(
+        key="insulation_tau",
+        name="Auskühlzeit",
+        icon="mdi:home-thermometer-outline",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.HOURS,
+        suggested_display_precision=1,
+        value_fn=lambda c, m: None
+        if not (k := c.learner.get(m).k_per_h)
+        else round(1 / k, 1),
+        attrs_fn=lambda c, m: {
+            "erklaerung": "Je länger, desto besser hält die Halle die Wärme. "
+            "Nach dieser Zeit ist ohne Heizen gut 60 % des Abstands zur Außentemperatur weg.",
+            "waermeverlust_k_pro_h_je_k": c.learner.get(m).k_per_h,
+            "messungen": c.learner.get(m).k_samples,
+        },
+    ),
+    AirrexBookDescription(
+        key="heating_power",
+        name="Heizleistung",
+        icon="mdi:thermometer-chevron-up",
+        native_unit_of_measurement="K/h",
+        suggested_display_precision=1,
+        value_fn=lambda c, m: c.learner.get(m).p_kph,
+        attrs_fn=lambda c, m: {
+            "erklaerung": "So schnell würde die Heizung die Halle ohne Wärmeverlust aufheizen.",
+            "messungen": c.learner.get(m).p_samples,
+        },
     ),
 )
 

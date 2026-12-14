@@ -19,7 +19,10 @@ from homeassistant.exceptions import (
     HomeAssistantError,
 )
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.event import (
+    async_track_state_change_event,
+    async_track_time_interval,
+)
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .api import (
@@ -61,6 +64,10 @@ from .const import (
     OPT_MIN_OFF,
     OPT_MIN_ON,
     OPT_PRICE_SENSOR,
+    DEFAULT_OUTDOOR,
+    OPT_OUTDOOR,
+    PREHEAT_EXTRA_MIN,
+    PREHEAT_SAFETY,
     OPT_TANK_CAPACITY,
     TANK_CAPACITY,
     FUEL_RATES,
@@ -122,6 +129,10 @@ class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
         self.fuel = FuelBook(hass, entry.entry_id)
         self.unsub_external = lambda: None
         self.unsub_co = lambda: None
+        # Vorheizen: Ziel-Zeitpunkt (Unix-Zeit) je Gerät
+        self.preheat_until: dict[str, float] = {}
+        self._preheat_started: dict[str, bool] = {}
+        self._preheat_warned: dict[str, bool] = {}
         self.learner = Learner(hass, entry.entry_id)
 
     # ------------------------------------------------------------------
@@ -261,6 +272,12 @@ class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
                 mcu_id, bool(new_state.power and new_state.burning), self.fuel_rate_now(mcu_id) or 0.0
             )
             self.async_set_updated_data(dict(self.states))
+            self.learner.observe_thermal(
+                mcu_id,
+                bool(new_state.power and new_state.burning),
+                self.room_temperature(mcu_id),
+                self.outdoor_temperature(),
+            )
             if self.is_regulated(mcu_id):
                 self.hass.async_create_task(self.async_regulate(mcu_id))
         else:
@@ -388,6 +405,112 @@ class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
     def current_price(self, mcu_id: str) -> float | None:
         price = self.price_from_sensor()
         return price if price is not None else self.fuel.get(mcu_id).current_price
+
+    # ------------------------------------------------------------------
+    # Außentemperatur, Hallenmodell und Vorheizen
+    # ------------------------------------------------------------------
+
+    @property
+    def outdoor_source(self) -> str | None:
+        src = self.entry.options.get(OPT_OUTDOOR)
+        if src:
+            return src
+        if self.hass.states.get(DEFAULT_OUTDOOR):
+            return DEFAULT_OUTDOOR
+        # sonst die erste Wetter-Entität, z. B. weather.home
+        weather = sorted(self.hass.states.async_entity_ids("weather"))
+        return weather[0] if weather else None
+
+    def outdoor_temperature(self) -> float | None:
+        src = self.outdoor_source
+        if not src:
+            return None
+        state = self.hass.states.get(src)
+        if state is None:
+            return None
+        if src.startswith("weather."):
+            value = state.attributes.get("temperature")
+        else:
+            value = state.state
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return None
+
+    def room_temperature(self, mcu_id: str) -> float | None:
+        ext = self.external_temperature()
+        if ext is not None:
+            return ext
+        st = self.states.get(mcu_id)
+        return None if st is None else st.current_temp
+
+    def preheat_hours_now(self, mcu_id: str) -> float | None:
+        """Vorheizzeit bis zur Wohlfühltemperatur unter jetzigen Bedingungen."""
+        t_in = self.room_temperature(mcu_id)
+        t_out = self.outdoor_temperature()
+        if t_in is None:
+            return None
+        if t_out is None:
+            t_out = t_in
+        return self.learner.preheat_hours(mcu_id, t_in, t_out, self.get_comfort_temp(mcu_id))
+
+    def preheat_start(self, mcu_id: str) -> float | None:
+        """Unix-Zeit, zu der für den geplanten Zeitpunkt gestartet wird."""
+        until = self.preheat_until.get(mcu_id)
+        if until is None:
+            return None
+        hours = self.preheat_hours_now(mcu_id)
+        if hours is None:
+            return time.time()  # nicht erreichbar: sofort starten
+        return until - hours * 3600 * PREHEAT_SAFETY - PREHEAT_EXTRA_MIN * 60
+
+    def set_preheat(self, mcu_id: str, until: float | None, temperature: float | None = None) -> None:
+        if temperature is not None:
+            self.comfort_temp[mcu_id] = float(temperature)
+        if until is None:
+            self.preheat_until.pop(mcu_id, None)
+        else:
+            self.preheat_until[mcu_id] = until
+        self._preheat_started[mcu_id] = False
+        self._preheat_warned[mcu_id] = False
+        self.async_update_listeners()
+        self.hass.async_create_task(self.async_check_preheat())
+
+    async def async_check_preheat(self, _now=None) -> None:
+        now = time.time()
+        for mcu_id, until in list(self.preheat_until.items()):
+            if now > until + 3 * 3600:
+                self.preheat_until.pop(mcu_id, None)
+                self.async_update_listeners()
+                continue
+            if self._preheat_started.get(mcu_id):
+                continue
+            start = self.preheat_start(mcu_id)
+            if start is None or now < start:
+                continue
+            st = self.states.get(mcu_id)
+            if st is None or not st.power:
+                if not self._preheat_warned.get(mcu_id):
+                    self._preheat_warned[mcu_id] = True
+                    persistent_notification.async_create(
+                        self.hass,
+                        f"Vorheizen von **{self.devices[mcu_id].name}** sollte jetzt starten, "
+                        "aber die Heizung ist ausgeschaltet. Fernstart geht nur in Bereitschaft.",
+                        title="Airrex: Vorheizen nicht möglich",
+                        notification_id=f"{DOMAIN}_{mcu_id}_preheat",
+                    )
+                continue
+            self._preheat_started[mcu_id] = True
+            _LOGGER.info("Vorheizen %s startet", mcu_id)
+            try:
+                await self.async_set_heating(mcu_id, True)
+            except HomeAssistantError as err:
+                _LOGGER.warning("Vorheizen fehlgeschlagen: %s", err)
+            self.async_update_listeners()
+
+    @callback
+    def async_start_preheat_timer(self):
+        return async_track_time_interval(self.hass, self.async_check_preheat, timedelta(minutes=1))
 
     # ------------------------------------------------------------------
     # CO-Abschaltung
@@ -622,6 +745,14 @@ class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
         def _changed(event: Event) -> None:
             self.async_update_listeners()
             for mcu_id in self.devices:
+                st = self.states.get(mcu_id)
+                if st is not None:
+                    self.learner.observe_thermal(
+                        mcu_id,
+                        bool(st.power and st.burning),
+                        self.room_temperature(mcu_id),
+                        self.outdoor_temperature(),
+                    )
                 self.hass.async_create_task(self.async_regulate(mcu_id))
 
         return async_track_state_change_event(self.hass, [self.external_sensor], _changed)

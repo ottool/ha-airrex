@@ -75,13 +75,15 @@
               "external_hysteresis": "Schaltabstand (K)",
               "learning": "Lernende Regelung",
               "min_on_minutes": "Mindestlaufzeit (Minuten)",
-              "min_off_minutes": "Mindestpause (Minuten)"
+              "min_off_minutes": "Mindestpause (Minuten)",
+              "outdoor_source": "Außentemperatur (Wetter oder Sensor)"
             },
             "data_description": {
               "external_sensor": "Fühler am Arbeitsplatz. Dann heizt die Anlage, bis dieser die Wohlfühltemperatur erreicht. Fällt er aus, regelt das Gerät selbst.",
               "external_hysteresis": "Heizen startet bei Wohlfühltemperatur minus diesem Wert.",
               "learning": "Lernt pro Heizzyklus Überschwingen und Nachlauf und verschiebt die Schaltpunkte (höchstens 1,5 K).",
-              "min_on_minutes": "Gegen häufiges Takten. Gilt nicht, wenn es mehr als 1 K daneben liegt."
+              "min_on_minutes": "Gegen häufiges Takten. Gilt nicht, wenn es mehr als 1 K daneben liegt.",
+              "outdoor_source": "Für Vorheizzeit und Dämmwert. Leer lassen nimmt die Wetter-Entität von Home Assistant."
             }
           },
           "sicherheit": {
@@ -155,6 +157,34 @@
     "regelung_zuruecksetzen": {
       "name": "Gelernte Regelung zurücksetzen",
       "description": "Gelernte Werte des externen Thermostats löschen, z. B. nach Umstellen der Heizung.",
+      "fields": {
+        "geraet": {
+          "name": "Gerät",
+          "description": "Nur nötig bei mehreren Heizungen."
+        }
+      }
+    },
+    "vorheizen": {
+      "name": "Vorheizen",
+      "description": "Halle bis zu einem Zeitpunkt warm haben. Die Heizung startet rechtzeitig vorher, berechnet aus gelernter Dämmung, Heizleistung und Außentemperatur.",
+      "fields": {
+        "geraet": {
+          "name": "Gerät",
+          "description": "Nur nötig bei mehreren Heizungen."
+        },
+        "warm_um": {
+          "name": "Warm um",
+          "description": "Wann die Wohlfühltemperatur erreicht sein soll."
+        },
+        "temperatur": {
+          "name": "Temperatur",
+          "description": "Optional, sonst die Wohlfühltemperatur."
+        }
+      }
+    },
+    "vorheizen_abbrechen": {
+      "name": "Vorheizen abbrechen",
+      "description": "Geplantes Vorheizen löschen.",
       "fields": {
         "geraet": {
           "name": "Gerät",

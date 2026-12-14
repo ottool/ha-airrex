@@ -93,6 +93,19 @@ amounts (at most 1.5 °C). A minimum run time of 10 minutes and a minimum pause 
 prevent short cycling, unless the room is more than 1 °C off. The learned values are shown as
 diagnostic sensors and can be reset with `airrex.regelung_zuruecksetzen`.
 
+### Preheat and insulation
+
+Set "Warm um" (or call `airrex.vorheizen`) and the heater starts early enough to reach the
+comfort temperature by then. The integration learns a simple room model from your data, using
+the outdoor temperature (weather entity or sensor, selectable in the options):
+
+- **Auskühlzeit** (cool-down time constant, hours): how well the room keeps its heat. After this
+  time without heating, about 63 % of the gap to the outdoor temperature is gone.
+- **Heizleistung** (K/h): how fast the heater would warm the room without losses.
+
+The preheat time follows from both, and gets more accurate with every heating and cool-down
+phase. Remote start only works while the heater is switched on in standby.
+
 ### CO shutdown
 
 Pick your CO detector in the options (section Safety). When it alarms, the heater is switched
@@ -187,6 +200,9 @@ Die App funktioniert parallel weiter.
   eigenständigen CO-Melder mit eigener Sirene.
 - **Alles an einem Ort:** Die Optionen sind in Abschnitte gegliedert (Tank und Preis,
   Thermostat und Lernen, Sicherheit). Dieselpreis kann direkt ein Tankerkönig-Sensor sein.
+- **Vorheizen:** „Warm um“ setzen, die Heizung startet rechtzeitig. Dafür lernt die
+  Integration aus Raum- und Außentemperatur, wie schnell die Halle auskühlt (Sensor
+  „Auskühlzeit“, ein Maß für die Dämmung) und wie schnell die Heizung sie aufheizt.
 - **Installation:** HACS > Benutzerdefinierte Repositories > `https://github.com/ottool/ha-airrex`,
   Typ Integration. Danach unter Geräte & Dienste "Airrex-HA" hinzufügen und mit dem
   Konto aus der App anmelden.
