@@ -179,6 +179,14 @@ async def test_full_setup(hass, aioclient_mock):
         hass.config_entries.async_update_entry(entry, options={**entry.options, "boost_kelvin": 2})
         await settle(30)
         assert hass.states.get("climate.halle").attributes["fan_mode"] == "high"
+        # Sparbetrieb an: trotz großem Abstand LO
+        hass.states.async_set("sensor.fuehler", "10.0")
+        await hass.services.async_call("switch", "turn_on", {"entity_id": "switch.halle_sparbetrieb"}, blocking=True)
+        await settle(30)
+        assert hass.states.get("climate.halle").attributes["fan_mode"] == "low"
+        await hass.services.async_call("switch", "turn_off", {"entity_id": "switch.halle_sparbetrieb"}, blocking=True)
+        await settle(30)
+        assert hass.states.get("climate.halle").attributes["fan_mode"] == "high"
         hass.states.async_set("sensor.fuehler", "18.0")
         await settle(30)
         assert hass.states.get("climate.halle").attributes["fan_mode"] == "low"

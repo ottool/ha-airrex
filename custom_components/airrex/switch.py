@@ -76,15 +76,21 @@ class AirrexHeatingSwitch(AirrexEntity, SwitchEntity, RestoreEntity):
 
 
 class AirrexEcoSwitch(AirrexEntity, SwitchEntity, RestoreEntity):
-    """Sparbetrieb: Solltemperatur des Geräts nur knapp über der Raumtemperatur.
+    """Sparbetrieb.
 
-    Das Gerät wählt im Thermostatbetrieb LO oder HI selbst, je nachdem wie weit der
-    Raum unter der Solltemperatur liegt. Mit großem Abstand (kalte Halle, hohe
-    Wohlfühltemperatur) läuft es deshalb dauerhaft auf HI. Im Sparbetrieb führt
-    Home Assistant die Solltemperatur schrittweise nach, so bleibt der Abstand klein.
+    Regelart „Manuell LO“: an = immer LO, auch beim Aufheizen. Aus = HI zum Aufheizen,
+    LO zum Halten.
+    Regelart „Thermostat des Geräts“: Solltemperatur des Geräts nur knapp über der
+    Raumtemperatur, damit es LO wählt (wirkt ab Steuerungsfirmware 16 nicht mehr).
     """
 
     _attr_name = "Sparbetrieb"
+
+    @property
+    def extra_state_attributes(self):
+        if self.coordinator.manual_lo_control:
+            return {"wirkung": "an: immer LO; aus: HI zum Aufheizen, LO zum Halten"}
+        return {"wirkung": "Gerätesoll knapp über Raumtemperatur"}
     _attr_icon = "mdi:leaf"
     _attr_entity_category = EntityCategory.CONFIG
 

@@ -785,7 +785,12 @@ class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
             _LOGGER.warning("Regelung: Solltemperatur setzen fehlgeschlagen: %s", err)
 
     def boost_wanted(self, mcu_id: str) -> bool:
-        """HI zum Aufheizen, solange es deutlich unter dem Ziel ist."""
+        """HI zum Aufheizen, solange es deutlich unter dem Ziel ist.
+
+        Mit eingeschaltetem Sparbetrieb nie: dann läuft sie immer auf LO.
+        """
+        if self.eco.get(mcu_id, False):
+            return False
         boost = float(self.entry.options.get(OPT_BOOST_K, DEFAULT_BOOST_K))
         temp = self.room_temperature(mcu_id)
         if boost <= 0 or temp is None:

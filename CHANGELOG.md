@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.2
+
+- Switch "Sparbetrieb" in control mode "Manual LO": on = always LO, also while heating up
+  (quieter, slower). Off = HI for heating up, LO for holding.
+
 ## 0.7.1
 
 - Changing the comfort temperature by hand now takes effect immediately: the minimum pause
