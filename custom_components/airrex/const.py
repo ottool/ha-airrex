@@ -169,3 +169,9 @@ CONTROL_THERMOSTAT = "thermostat"  # Gerätesoll nachführen, Gerät wählt LO/H
 CONTROL_MANUAL_LO = "manual_lo"  # Bedarf: manuell auf LO, kein Bedarf: Thermostat 0 °C
 # Laufende Stufe an der Brennerdrehzahl erkennen (gemessen AH-500i: LO ~3200, HI ~3700)
 RPM_LO_HI_LIMIT = 3450
+
+# HI zum Aufheizen: so viele Kelvin unter dem Ziel läuft die Airrex auf HI (0 = immer LO)
+OPT_BOOST_K = "boost_kelvin"
+DEFAULT_BOOST_K = 2.0
+# Nach dem Zünden ignoriert Firmware 16 LO für 2 bis 3 Minuten
+LO_AFTER_IGNITION_S = 240

@@ -77,7 +77,8 @@
               "min_on_minutes": "Minimum run time (minutes)",
               "min_off_minutes": "Minimum pause (minutes)",
               "outdoor_source": "Outdoor temperature (weather or sensor)",
-              "control_mode": "Control mode"
+              "control_mode": "Control mode",
+              "boost_kelvin": "HI for heating up from (K below target)"
             },
             "data_description": {
               "external_sensor": "Sensor at your workplace. Heating runs until it reaches the comfort temperature. If it fails, the heater regulates by itself.",
@@ -85,7 +86,8 @@
               "learning": "Learns overshoot and lag per heating cycle and shifts the switching points (at most 1.5 K).",
               "min_on_minutes": "Against short cycling. Ignored when more than 1 K off.",
               "outdoor_source": "For preheat time and insulation value. Empty uses Home Assistant's weather entity.",
-              "control_mode": "\"Manual LO\": on heat demand the heater runs in manual mode on LO, otherwise thermostat at standby temperature (flame off, remote start kept). Quieter, and for firmware that only runs HI in auto mode."
+              "control_mode": "\"Manual LO\": on heat demand the heater runs in manual mode on LO, otherwise thermostat at standby temperature (flame off, remote start kept). Quieter, and for firmware that only runs HI in auto mode.",
+              "boost_kelvin": "Only with \"Manual LO\": when it is more than this many degrees below the comfort temperature, the heater runs HI, otherwise LO. 0 = always LO."
             }
           },
           "sicherheit": {

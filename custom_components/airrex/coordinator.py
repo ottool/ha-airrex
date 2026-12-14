@@ -65,6 +65,9 @@ from .const import (
     OPT_MIN_ON,
     OPT_PRICE_SENSOR,
     OPT_CONTROL,
+    OPT_BOOST_K,
+    DEFAULT_BOOST_K,
+    LO_AFTER_IGNITION_S,
     CONTROL_MANUAL_LO,
     RPM_LO_HI_LIMIT,
     MODE_MANUAL,
@@ -95,7 +98,7 @@ _LOGGER = logging.getLogger(__name__)
 
 STEP_DELAY_S = 0.2
 STAGE_KEY_GAP_S = 2
-STAGE_FIX_INTERVAL_S = 60
+STAGE_FIX_INTERVAL_S = 120
 
 
 class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
@@ -142,6 +145,7 @@ class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
         self._preheat_started: dict[str, bool] = {}
         self._preheat_warned: dict[str, bool] = {}
         self._last_stage_fix: dict[str, float] = {}
+        self._flame_since: dict[str, float] = {}
         self.learner = Learner(hass, entry.entry_id)
 
     # ------------------------------------------------------------------
@@ -276,6 +280,9 @@ class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
                 self._notify_powered_off(mcu_id)
             if new_state.power:
                 persistent_notification.async_dismiss(self.hass, self._notification_id(mcu_id))
+            old = self.states.get(mcu_id)
+            if new_state.burning and not (old and old.burning):
+                self._flame_since[mcu_id] = time.monotonic()
             self.states[mcu_id] = new_state
             self.fuel.sample(
                 mcu_id, bool(new_state.power and new_state.burning), self.fuel_rate_now(mcu_id) or 0.0
@@ -768,6 +775,14 @@ class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
                 raise
             _LOGGER.warning("Regelung: Solltemperatur setzen fehlgeschlagen: %s", err)
 
+    def boost_wanted(self, mcu_id: str) -> bool:
+        """HI zum Aufheizen, solange es deutlich unter dem Ziel ist."""
+        boost = float(self.entry.options.get(OPT_BOOST_K, DEFAULT_BOOST_K))
+        temp = self.room_temperature(mcu_id)
+        if boost <= 0 or temp is None:
+            return False
+        return self.get_comfort_temp(mcu_id) - temp > boost
+
     def manual_demand(self, mcu_id: str) -> bool:
         """Wärmebedarf für die Regelart „manuell LO“."""
         if not self.heating_on.get(mcu_id, False) or self.co_alarm_now():
@@ -815,9 +830,14 @@ class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
                     ):
                         raise HomeAssistantError("Gerät hat den manuellen Betrieb nicht bestätigt")
                 cur = self.states[mcu_id]
-                needs_fix = cur.oil_pump == 1 and self.live_stage(mcu_id) == 2
-                if cur.oil_pump != 1 or needs_fix:
-                    await self.async_set_stage(mcu_id, False)
+                high = self.boost_wanted(mcu_id)
+                if high:
+                    if cur.oil_pump != 2:
+                        await self.async_set_stage(mcu_id, True)
+                else:
+                    needs_fix = cur.oil_pump == 1 and self.live_stage(mcu_id) == 2
+                    if cur.oil_pump != 1 or needs_fix:
+                        await self.async_set_stage(mcu_id, False)
             elif st.mode != MODE_THERMOSTAT or st.config_temp != standby:
                 _LOGGER.debug("Regelung %s: kein Bedarf, Thermostat auf %s °C", mcu_id, standby)
                 await self.async_set_temperature(mcu_id, standby)
@@ -956,6 +976,8 @@ class AirrexCoordinator(DataUpdateCoordinator[dict[str, HeaterState]]):
             now = time.monotonic()
             if now - self._last_stage_fix.get(mcu_id, 0.0) < STAGE_FIX_INTERVAL_S:
                 return
+            if now - self._flame_since.get(mcu_id, 0.0) < LO_AFTER_IGNITION_S:
+                return  # Anlaufphase: LO wird ignoriert, Tastendrücke würden nur piepen
             # Vor dem Drücken merken, damit parallele Aufrufe nicht doppelt drücken
             self._last_stage_fix[mcu_id] = now
             _LOGGER.debug("Stufe %s: Einstellung LO, läuft aber HI, Taste neu drücken", mcu_id)
